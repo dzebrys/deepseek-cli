@@ -198,6 +198,13 @@ export enum CompressionStatus {
 
   /** The compression was skipped due to previous failure, but content was truncated to budget */
   CONTENT_TRUNCATED,
+
+  /**
+   * The compression reduced the history but the result still exceeds the
+   * model's token limit. Summarization cannot free any more space, so callers
+   * should stop retrying it and tell the user the context is too large.
+   */
+  COMPRESSION_FAILED_INSUFFICIENT_REDUCTION,
 }
 
 export interface ChatCompressionInfo {

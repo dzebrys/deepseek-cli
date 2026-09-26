@@ -707,15 +707,19 @@ export class GeminiClient {
     );
 
     if (estimatedRequestTokenCount > remainingTokenCount) {
-      // Attempt emergency forced compression before giving up
-      const emergencyCompressed = await this.tryCompressChat(
-        prompt_id,
-        true,
-        signal,
-      );
+      // Attempt emergency forced compression before giving up. If an earlier
+      // attempt already established that summarization cannot bring this
+      // session below the model window, retrying it here would only burn LLM
+      // calls for no gain, so report the overflow instead.
+      const emergencyCompressed = this.hasFailedCompressionAttempt
+        ? undefined
+        : await this.tryCompressChat(prompt_id, true, signal);
       if (
-        emergencyCompressed.compressionStatus === CompressionStatus.COMPRESSED ||
-        emergencyCompressed.compressionStatus === CompressionStatus.CONTENT_TRUNCATED
+        emergencyCompressed &&
+        (emergencyCompressed.compressionStatus ===
+          CompressionStatus.COMPRESSED ||
+          emergencyCompressed.compressionStatus ===
+            CompressionStatus.CONTENT_TRUNCATED)
       ) {
         yield {
           type: GeminiEventType.ChatCompressed,
@@ -1270,6 +1274,9 @@ export class GeminiClient {
         this.updateTelemetryTokenCount();
         this.forceFullIdeContext = true;
       }
+      // A successful summarization clears the failure flag, so later turns can
+      // try summarization again instead of falling back to truncation forever.
+      this.hasFailedCompressionAttempt = false;
     } else if (info.compressionStatus === CompressionStatus.CONTENT_TRUNCATED) {
       if (newHistory) {
         // We truncated content to save space, but summarization is still "failed".
@@ -1279,6 +1286,21 @@ export class GeminiClient {
         // We don't reset the chat session fully like in COMPRESSED because
         // this is a lighter-weight intervention.
       }
+    } else if (
+      info.compressionStatus ===
+      CompressionStatus.COMPRESSION_FAILED_INSUFFICIENT_REDUCTION
+    ) {
+      if (newHistory) {
+        // The history shrank but the prompt still does not fit the model
+        // window. Adopt the smaller history because it is strictly better, and
+        // remember that summarization cannot free any more space so we stop
+        // paying for it on every subsequent turn. We deliberately do not
+        // restart the chat: the cached prompt token count must keep reflecting
+        // the real, still oversized history so the overflow guard can act.
+        this.getChat().setHistory(newHistory);
+        this.updateTelemetryTokenCount();
+      }
+      this.hasFailedCompressionAttempt = true;
     }
 
     return info;

@@ -1520,14 +1520,26 @@ export const useGeminiStream = (
 
       const limit = tokenLimit(config.getModel());
 
-      const isMoreThan25PercentUsed =
-        limit > 0 && remainingTokenCount < limit * 0.75;
+      // A negative budget means the history already exceeds the model window,
+      // so no message can be sent until the context shrinks. Say that plainly
+      // instead of showing a nonsensical "negative tokens left".
+      const isOverLimit = remainingTokenCount < 0;
 
-      let text = `Sending this message (${estimatedRequestTokenCount} tokens) might exceed the context window limit (${remainingTokenCount.toLocaleString()} tokens left).`;
+      let text: string;
+      if (isOverLimit) {
+        text = `The chat history is already ${Math.abs(
+          remainingTokenCount,
+        ).toLocaleString()} tokens over the context window limit, so this message cannot be sent. Compression could not free enough space. Start a new session or reduce project context files.`;
+      } else {
+        text = `Sending this message (${estimatedRequestTokenCount} tokens) might exceed the context window limit (${remainingTokenCount.toLocaleString()} tokens left).`;
 
-      if (isMoreThan25PercentUsed) {
-        text +=
-          ' Please try reducing the size of your message or use the `/compress` command to compress the chat history.';
+        const isMoreThan25PercentUsed =
+          limit > 0 && remainingTokenCount < limit * 0.75;
+
+        if (isMoreThan25PercentUsed) {
+          text +=
+            ' Please try reducing the size of your message or use the `/compress` command to compress the chat history.';
+        }
       }
 
       addItem({
@@ -1645,7 +1657,10 @@ export const useGeminiStream = (
       const toolCallRequests: ToolCallRequestInfo[] = [];
       for await (const event of stream) {
         // If this query has been cancelled or superseded by a newer query, drop all stale events immediately
-        if (signal?.aborted || (queryId && activeQueryIdRef.current !== queryId)) {
+        if (
+          signal?.aborted ||
+          (queryId && activeQueryIdRef.current !== queryId)
+        ) {
           return StreamProcessingStatus.UserCancelled;
         }
 

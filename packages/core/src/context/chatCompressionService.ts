@@ -47,9 +47,39 @@ const DEFAULT_COMPRESSION_TOKEN_THRESHOLD = 0.85;
 const COMPRESSION_PRESERVE_THRESHOLD = 0.3;
 
 /**
+ * Fallback preservation threshold used when the default budget leaves the
+ * resulting prompt above the model's token limit. Keeping less recent history
+ * gives a single compression pass a real chance to make the prompt sendable
+ * again instead of reporting a near-no-op as success.
+ */
+const COMPRESSION_AGGRESSIVE_PRESERVE_THRESHOLD = 0.1;
+
+/**
+ * Preservation budgets to attempt, in order. Each entry is tried only if the
+ * previous one failed to bring the prompt under the model's token limit.
+ */
+const COMPRESSION_PRESERVE_THRESHOLDS = [
+  COMPRESSION_PRESERVE_THRESHOLD,
+  COMPRESSION_AGGRESSIVE_PRESERVE_THRESHOLD,
+] as const;
+
+/**
  * The budget for function response tokens in the preserved history.
  */
 const COMPRESSION_FUNCTION_RESPONSE_TOKEN_BUDGET = 50_000;
+
+/**
+ * Post-compression target as a fraction of the model's token limit.
+ *
+ * Compression keeps a fraction of the *current* history, so the size it lands
+ * on drifts upward every time the session overshoots the trigger (a turn that
+ * dumps a large tool result, or a summary that grew). That ratchet eventually
+ * leaves the context above the window with no way back. Pinning the result to a
+ * fixed budget instead means the kept tail shrinks automatically as the summary
+ * grows or as the history balloons, which keeps a stable amount of headroom
+ * before the next compression.
+ */
+const COMPRESSION_TARGET_TOKEN_RATIO = 0.5;
 
 /**
  * Returns the index of the oldest item to keep when compressing. May return
@@ -323,15 +353,153 @@ export class ChatCompressionService {
       };
     }
 
-    const splitPoint = findCompressSplitPoint(
-      truncatedHistory,
-      1 - COMPRESSION_PRESERVE_THRESHOLD,
+    const limit = tokenLimit(model);
+    // A non-positive limit means we cannot tell whether the result fits (the
+    // model is unknown). Treat it as "unknown" and keep the historic behaviour
+    // of accepting any reduction.
+    const hasKnownLimit = limit > 0;
+
+    // `originalTokenCount` comes from the API's usage metadata, so it includes
+    // the system instruction and tool declarations. Those are not part of the
+    // history we rewrite and cannot be measured from it, so we keep that
+    // unchanged part and only substitute the change we made to the history.
+    // Otherwise the new count would omit the static prefix and make every
+    // compression look smaller than the prompt really is.
+    const historyTokensBefore = estimateTokenCountSync(
+      curatedHistory.flatMap((c) => c.parts || []),
     );
+    const staticTokenCount = Math.max(
+      0,
+      originalTokenCount - historyTokensBefore,
+    );
+    const historyTokenCount = (history: readonly Content[]) =>
+      estimateTokenCountSync(history.flatMap((c) => c.parts || []));
 
-    const historyToCompressTruncated = truncatedHistory.slice(0, splitPoint);
-    const historyToKeepTruncated = truncatedHistory.slice(splitPoint);
+    // Try progressively more aggressive preservation budgets. The first attempt
+    // keeps the default share of recent history. If the result still does not
+    // fit the model window we retry keeping less, so that a single compression
+    // pass has a real chance to make the prompt sendable again instead of
+    // reporting a near-no-op as success.
+    let bestHistory: Content[] | null = null;
+    let bestTokenCount = originalTokenCount;
+    let attemptedSummary = false;
+    let sawEmptySummary = false;
+    let previousSplitPoint = -1;
 
-    if (historyToCompressTruncated.length === 0) {
+    for (const preserveThreshold of COMPRESSION_PRESERVE_THRESHOLDS) {
+      const splitPoint = findCompressSplitPoint(
+        truncatedHistory,
+        1 - preserveThreshold,
+      );
+
+      // Nothing is compressible at this budget, or this budget produced the
+      // same split as the previous one (retrying would be a wasted LLM call).
+      if (splitPoint === 0 || splitPoint === previousSplitPoint) {
+        continue;
+      }
+      previousSplitPoint = splitPoint;
+
+      const historyToCompressTruncated = truncatedHistory.slice(0, splitPoint);
+      const historyToKeepTruncated = truncatedHistory.slice(splitPoint);
+
+      // High Fidelity Decision: Should we send the original or truncated history to the summarizer?
+      const originalHistoryToCompress = curatedHistory.slice(0, splitPoint);
+      const originalToCompressTokenCount = estimateTokenCountSync(
+        originalHistoryToCompress.flatMap((c) => c.parts || []),
+      );
+
+      const historyForSummarizer =
+        originalToCompressTokenCount < limit
+          ? originalHistoryToCompress
+          : historyToCompressTruncated;
+
+      const hasPreviousSnapshot = historyForSummarizer.some((c) =>
+        c.parts?.some((p) => p.text?.includes('<state_snapshot>')),
+      );
+
+      const anchorInstruction = hasPreviousSnapshot
+        ? 'A previous <state_snapshot> exists in the history. You MUST integrate all still-relevant information from that snapshot into the new one, updating it with the more recent events. Do not lose established constraints or critical knowledge.'
+        : 'Generate a new <state_snapshot> based on the provided history.';
+
+      attemptedSummary = true;
+      const summaryResponse = await config.getBaseLlmClient().generateContent({
+        modelConfigKey: { model: modelStringToModelConfigAlias(model) },
+        contents: [
+          ...historyForSummarizer,
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `${anchorInstruction}\n\nFirst, reason in your scratchpad. Then, generate the updated <state_snapshot>.`,
+              },
+            ],
+          },
+        ],
+        systemInstruction: { text: getCompressionPrompt(config) },
+        promptId,
+        // TODO(joshualitt): wire up a sensible abort signal,
+        abortSignal: abortSignal ?? new AbortController().signal,
+        role: LlmRole.UTILITY_COMPRESSOR,
+      });
+      const finalSummary = (getResponseText(summaryResponse) ?? '').trim();
+
+      if (!finalSummary) {
+        sawEmptySummary = true;
+        continue;
+      }
+
+      const extraHistory: Content[] = [
+        {
+          role: 'user',
+          parts: [{ text: finalSummary }],
+        },
+        {
+          role: 'model',
+          parts: [{ text: 'Got it. Thanks for the additional context!' }],
+        },
+        ...historyToKeepTruncated,
+      ];
+
+      // Historic inflate guard: measure the rewritten history the same way the
+      // previous implementation did (environment context included, static
+      // prefix excluded), so its meaning is unchanged.
+      const fullNewHistory = await getInitialChatHistory(config, extraHistory);
+      const newTokenCount = await calculateRequestTokenCount(
+        fullNewHistory.flatMap(
+          (c) => ('content' in c ? c.content.parts : c.parts) || [],
+        ),
+        config.getContentGenerator(),
+        model,
+      );
+
+      // The fit check needs the whole prompt, not just the history we rewrote:
+      // keep the static part (system instruction, tool declarations, ...) from
+      // the API-reported total and add the new history to it. Otherwise every
+      // compression looks smaller than the prompt really is.
+      const projectedTokenCount =
+        staticTokenCount + historyTokenCount(extraHistory);
+
+      if (newTokenCount > originalTokenCount) {
+        // This budget inflated the history; a more aggressive one may still help.
+        continue;
+      }
+
+      // Candidate selection is by projected prompt size, but a candidate is
+      // never rejected merely for being larger than the original history: the
+      // inflate guard above decides that, on the historic basis.
+      if (bestHistory === null || projectedTokenCount < bestTokenCount) {
+        bestHistory = extraHistory;
+        bestTokenCount = projectedTokenCount;
+      }
+
+      if (!hasKnownLimit || projectedTokenCount < limit) {
+        // The prompt now fits (or the limit is unknown), so there is no reason
+        // to preserve even less history.
+        break;
+      }
+    }
+
+    if (!attemptedSummary) {
       return {
         newHistory: null,
         info: {
@@ -342,47 +510,7 @@ export class ChatCompressionService {
       };
     }
 
-    // High Fidelity Decision: Should we send the original or truncated history to the summarizer?
-    const originalHistoryToCompress = curatedHistory.slice(0, splitPoint);
-    const originalToCompressTokenCount = estimateTokenCountSync(
-      originalHistoryToCompress.flatMap((c) => c.parts || []),
-    );
-
-    const historyForSummarizer =
-      originalToCompressTokenCount < tokenLimit(model)
-        ? originalHistoryToCompress
-        : historyToCompressTruncated;
-
-    const hasPreviousSnapshot = historyForSummarizer.some((c) =>
-      c.parts?.some((p) => p.text?.includes('<state_snapshot>')),
-    );
-
-    const anchorInstruction = hasPreviousSnapshot
-      ? 'A previous <state_snapshot> exists in the history. You MUST integrate all still-relevant information from that snapshot into the new one, updating it with the more recent events. Do not lose established constraints or critical knowledge.'
-      : 'Generate a new <state_snapshot> based on the provided history.';
-
-    const summaryResponse = await config.getBaseLlmClient().generateContent({
-      modelConfigKey: { model: modelStringToModelConfigAlias(model) },
-      contents: [
-        ...historyForSummarizer,
-        {
-          role: 'user',
-          parts: [
-            {
-              text: `${anchorInstruction}\n\nFirst, reason in your scratchpad. Then, generate the updated <state_snapshot>.`,
-            },
-          ],
-        },
-      ],
-      systemInstruction: { text: getCompressionPrompt(config) },
-      promptId,
-      // TODO(joshualitt): wire up a sensible abort signal,
-      abortSignal: abortSignal ?? new AbortController().signal,
-      role: LlmRole.UTILITY_COMPRESSOR,
-    });
-    const finalSummary = (getResponseText(summaryResponse) ?? '').trim();
-
-    if (!finalSummary) {
+    if (!bestHistory) {
       logChatCompression(
         config,
         makeChatCompressionEvent({
@@ -395,61 +523,117 @@ export class ChatCompressionService {
         info: {
           originalTokenCount,
           newTokenCount: originalTokenCount,
-          compressionStatus: CompressionStatus.COMPRESSION_FAILED_EMPTY_SUMMARY,
+          compressionStatus: sawEmptySummary
+            ? CompressionStatus.COMPRESSION_FAILED_EMPTY_SUMMARY
+            : CompressionStatus.COMPRESSION_FAILED_INFLATED_TOKEN_COUNT,
         },
       };
     }
 
-    const extraHistory: Content[] = [
-      {
-        role: 'user',
-        parts: [{ text: finalSummary }],
-      },
-      {
-        role: 'model',
-        parts: [{ text: 'Got it. Thanks for the additional context!' }],
-      },
-      ...historyToKeepTruncated,
-    ];
+    // Summarising keeps a fraction of the *current* history, so the size it
+    // lands on drifts upward every time the session overshoots the trigger.
+    // Left alone that ratchet ends with the context above the window and no way
+    // back. Trim the oldest preserved turns in place until the projected prompt
+    // fits a fixed budget, so the floor stays put across cycles.
+    //
+    // Those turns are dropped rather than summarised: re-summarising would cost
+    // another model call on a path we may hit on every turn, and this only runs
+    // after the aggressive pass already failed to reach the budget, so at that
+    // point the session is genuinely out of room.
+    const target = hasKnownLimit
+      ? Math.floor(limit * COMPRESSION_TARGET_TOKEN_RATIO)
+      : undefined;
 
-    // Use a shared utility to construct the initial history for an accurate token count.
-    const fullNewHistory = await getInitialChatHistory(config, extraHistory);
+    let finalHistory = bestHistory;
+    let finalTokenCount = bestTokenCount;
 
-    const newTokenCount = await calculateRequestTokenCount(
-      fullNewHistory.flatMap(
-        (c) => ('content' in c ? c.content.parts : c.parts) || [],
-      ),
-      config.getContentGenerator(),
-      model,
-    );
+    if (target !== undefined && bestTokenCount > target) {
+      const [summaryTurn, ackTurn, ...preservedTail] = bestHistory;
+      const summaryTokenCount = historyTokenCount([summaryTurn, ackTurn]);
+      const minimumTokenCount = staticTokenCount + summaryTokenCount;
+
+      // Only trim when the budget is actually reachable, otherwise we would
+      // discard history and still not fit.
+      if (minimumTokenCount < limit) {
+        const tailTokenCounts = preservedTail.map((content) =>
+          historyTokenCount([content]),
+        );
+        let remainingTokens = tailTokenCounts.reduce((a, b) => a + b, 0);
+        let withinTarget: number | undefined;
+        let withinLimit: number | undefined;
+
+        for (let i = 0; i <= preservedTail.length; i++) {
+          if (i > 0) {
+            remainingTokens -= tailTokenCounts[i - 1];
+          }
+
+          // A cut is only legal where the kept history starts with a user text
+          // turn, so a tool result can never lose the call that produced it.
+          const isSafeBoundary =
+            i === preservedTail.length ||
+            (preservedTail[i].role === 'user' &&
+              !preservedTail[i].parts?.some((p) => !!p.functionResponse));
+          if (!isSafeBoundary) {
+            continue;
+          }
+
+          const projected =
+            staticTokenCount + summaryTokenCount + remainingTokens;
+          if (projected <= target && withinTarget === undefined) {
+            withinTarget = i;
+          }
+          if (projected < limit && withinLimit === undefined) {
+            withinLimit = i;
+          }
+          if (withinTarget !== undefined && withinLimit !== undefined) {
+            break;
+          }
+        }
+
+        const trimTo = withinTarget ?? withinLimit;
+        if (trimTo !== undefined) {
+          const trimmedTail = preservedTail.slice(trimTo);
+          finalHistory = [summaryTurn, ackTurn, ...trimmedTail];
+          finalTokenCount =
+            staticTokenCount +
+            summaryTokenCount +
+            historyTokenCount(trimmedTail);
+        }
+      }
+    }
 
     logChatCompression(
       config,
       makeChatCompressionEvent({
         tokens_before: originalTokenCount,
-        tokens_after: newTokenCount,
+        tokens_after: finalTokenCount,
       }),
     );
 
-    if (newTokenCount > originalTokenCount) {
+    if (hasKnownLimit && finalTokenCount >= limit) {
+      // The history shrank but still does not fit the model's window. Report
+      // this honestly: summarization cannot free any more space, so callers
+      // must stop retrying it and tell the user the context is too large.
+      // `newHistory` is returned because it is strictly smaller than the
+      // current history, so the caller should still adopt it.
       return {
-        newHistory: null,
+        newHistory: finalHistory,
         info: {
           originalTokenCount,
-          newTokenCount,
+          newTokenCount: finalTokenCount,
           compressionStatus:
-            CompressionStatus.COMPRESSION_FAILED_INFLATED_TOKEN_COUNT,
-        },
-      };
-    } else {
-      return {
-        newHistory: extraHistory,
-        info: {
-          originalTokenCount,
-          newTokenCount,
-          compressionStatus: CompressionStatus.COMPRESSED,
+            CompressionStatus.COMPRESSION_FAILED_INSUFFICIENT_REDUCTION,
         },
       };
     }
+
+    return {
+      newHistory: finalHistory,
+      info: {
+        originalTokenCount,
+        newTokenCount: finalTokenCount,
+        compressionStatus: CompressionStatus.COMPRESSED,
+      },
+    };
   }
 }
