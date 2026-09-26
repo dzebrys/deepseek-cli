@@ -16,6 +16,7 @@ import {
   resolveToRealPath,
   normalizePath,
 } from '../utils/paths.js';
+import { readEnv } from '../utils/envVars.js';
 import { ProjectRegistry } from './projectRegistry.js';
 import { StorageMigration } from './storageMigration.js';
 
@@ -88,8 +89,9 @@ export class Storage {
   }
 
   static getTrustedFoldersPath(): string {
-    if (process.env['GEMINI_CLI_TRUSTED_FOLDERS_PATH']) {
-      return process.env['GEMINI_CLI_TRUSTED_FOLDERS_PATH'];
+    const trustedFoldersPath = readEnv('trustedFolders');
+    if (trustedFoldersPath) {
+      return trustedFoldersPath;
     }
     return path.join(Storage.getGlobalGeminiDir(), TRUSTED_FOLDERS_FILENAME);
   }
@@ -130,19 +132,20 @@ export class Storage {
     return path.join(Storage.getGlobalGeminiDir(), 'policy_integrity.json');
   }
 
-  private static getSystemConfigDir(): string {
+  static getSystemConfigDir(): string {
     if (os.platform() === 'darwin') {
-      return '/Library/Application Support/GeminiCli';
+      return '/Library/Application Support/DeepSeekCli';
     } else if (os.platform() === 'win32') {
-      return 'C:\\ProgramData\\gemini-cli';
+      return 'C:\\ProgramData\\deepseek-cli';
     } else {
-      return '/etc/gemini-cli';
+      return '/etc/deepseek-cli';
     }
   }
 
   static getSystemSettingsPath(): string {
-    if (process.env['GEMINI_CLI_SYSTEM_SETTINGS_PATH']) {
-      return process.env['GEMINI_CLI_SYSTEM_SETTINGS_PATH'];
+    const systemSettingsPath = readEnv('systemSettings');
+    if (systemSettingsPath) {
+      return systemSettingsPath;
     }
     return path.join(Storage.getSystemConfigDir(), 'settings.json');
   }

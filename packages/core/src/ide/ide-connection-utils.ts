@@ -9,6 +9,7 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import { EnvHttpProxyAgent, fetch as undiciFetch } from 'undici';
 import { debugLogger } from '../utils/debugLogger.js';
+import { readEnv } from '../utils/envVars.js';
 import { isSubpath, resolveToRealPath } from '../utils/paths.js';
 import { isNodeError } from '../utils/errors.js';
 import { type IdeInfo } from './detect-ide.js';
@@ -72,7 +73,7 @@ export function validateWorkspacePath(
 }
 
 export function getPortFromEnv(): string | undefined {
-  const port = process.env['GEMINI_CLI_IDE_SERVER_PORT'];
+  const port = readEnv('ideServerPort');
   if (!port) {
     return undefined;
   }

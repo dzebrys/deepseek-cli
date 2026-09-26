@@ -34,6 +34,7 @@ import {
   type AdminControlsSettings,
   debugLogger,
   isHeadlessMode,
+  migrateGlobalConfigDir,
   Storage,
   getProjectHash,
   loadConversationRecord,
@@ -348,6 +349,9 @@ export async function startInteractiveUI(
 }
 
 export async function main() {
+  // Move legacy `.gemini` state into `.deepseek` before anything reads it.
+  migrateGlobalConfigDir();
+
   let config: Config | undefined;
   const cliStartupHandle = startupProfiler.start('cli_startup');
 
