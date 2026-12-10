@@ -21,6 +21,7 @@ import { getInitialChatHistory } from '../utils/environmentContext.js';
 const { TOOL_OUTPUTS_DIR } = fileUtils;
 import * as tokenCalculation from '../utils/tokenCalculation.js';
 import { tokenLimit } from '../core/tokenLimits.js';
+import { DEFAULT_GEMINI_MODEL } from '../config/models.js';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -110,22 +111,25 @@ describe('findCompressSplitPoint', () => {
 });
 
 describe('modelStringToModelConfigAlias', () => {
-  it('should return the default model for unexpected aliases', () => {
+  it('should return the default alias for names without a mapping', () => {
     expect(modelStringToModelConfigAlias('gemini-flash-flash')).toBe(
+      'chat-compression-default',
+    );
+    expect(modelStringToModelConfigAlias('gemini-3-pro-preview')).toBe(
       'chat-compression-default',
     );
   });
 
-  it('should handle valid names', () => {
-    expect(modelStringToModelConfigAlias('gemini-3-pro-preview')).toBe(
-      'chat-compression-3-pro',
+  it('should pass DeepSeek model names through unchanged', () => {
+    expect(modelStringToModelConfigAlias(DEFAULT_GEMINI_MODEL)).toBe(
+      DEFAULT_GEMINI_MODEL,
     );
-    expect(modelStringToModelConfigAlias('gemini-2.5-pro')).toBe(
-      'chat-compression-2.5-pro',
+    expect(modelStringToModelConfigAlias('deepseek-v4-flash')).toBe(
+      'deepseek-v4-flash',
     );
-    expect(modelStringToModelConfigAlias('gemini-2.5-flash')).toBe(
-      'chat-compression-2.5-flash',
-    );
+  });
+
+  it('should map the Gemini models that still have a compression alias', () => {
     expect(modelStringToModelConfigAlias('gemini-2.5-flash-lite')).toBe(
       'chat-compression-2.5-flash-lite',
     );
