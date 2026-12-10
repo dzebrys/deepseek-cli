@@ -74,6 +74,7 @@ export { homedir, tmpdir } from './utils/paths.js';
 export * from './utils/paths.js';
 export { ENV_VARS, readEnv } from './utils/envVars.js';
 export {
+  isProjectConfigMigrationEnabled,
   migrateGlobalConfigDir,
   migrateProjectConfigDir,
 } from './utils/configDirMigration.js';

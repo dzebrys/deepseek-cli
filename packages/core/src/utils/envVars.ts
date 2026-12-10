@@ -29,6 +29,10 @@ export const ENV_VARS = {
   ],
   ideServerPort: ['DEEPSEEK_CLI_IDE_SERVER_PORT', 'GEMINI_CLI_IDE_SERVER_PORT'],
   noRelaunch: ['DEEPSEEK_CLI_NO_RELAUNCH', 'GEMINI_CLI_NO_RELAUNCH'],
+  migrateProjectConfig: [
+    'DEEPSEEK_CLI_MIGRATE_PROJECT_CONFIG',
+    'GEMINI_CLI_MIGRATE_PROJECT_CONFIG',
+  ],
 } as const;
 
 /**

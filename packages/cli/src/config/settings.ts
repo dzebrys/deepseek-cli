@@ -766,7 +766,8 @@ function _doLoadSettings(workspaceDir: string): LoadedSettings {
   const systemDefaultsPath = getSystemDefaultsPath();
 
   // Copy a legacy `<project>/.gemini` into `<project>/.deepseek` before any
-  // project settings are read, so the two apps stop sharing one directory.
+  // project settings are read. The call does nothing unless the user opts in
+  // with DEEPSEEK_CLI_MIGRATE_PROJECT_CONFIG.
   migrateProjectConfigDir(workspaceDir);
 
   const storage = new Storage(workspaceDir);
