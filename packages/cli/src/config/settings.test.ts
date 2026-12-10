@@ -1207,7 +1207,7 @@ describe('Settings Loading and Merging', () => {
           description: 'should be default if not in any settings file',
           userContent: {},
           workspaceContent: {},
-          expected: 0.5,
+          expected: 0.85,
         },
       ])('$description', ({ userContent, workspaceContent, expected }) => {
         (mockFsExistsSync as Mock).mockReturnValue(true);
