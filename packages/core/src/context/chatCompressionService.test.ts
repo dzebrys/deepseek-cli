@@ -361,6 +361,81 @@ describe('ChatCompressionService', () => {
     );
   });
 
+  describe('decision preservation', () => {
+    const decisionHistory: Content[] = [
+      {
+        role: 'user',
+        parts: [
+          { text: 'Migration: option 1 or 2? Auth: magic links or OAuth?' },
+        ],
+      },
+      { role: 'model', parts: [{ text: 'Two decisions block the work.' }] },
+      { role: 'user', parts: [{ text: 'B option 2' }] },
+      { role: 'model', parts: [{ text: 'Applying option 2.' }] },
+    ];
+
+    const compressWith = async (history: Content[]) => {
+      vi.mocked(mockChat.getHistory).mockReturnValue(history);
+      vi.mocked(mockChat.getLastPromptTokenCount).mockReturnValue(800);
+      vi.mocked(tokenLimit).mockReturnValue(1000);
+      vi.mocked(mockConfig.getCompressionThreshold).mockResolvedValue(0.5);
+
+      return service.compress(
+        mockChat,
+        mockPromptId,
+        false,
+        mockModel,
+        mockConfig,
+        false,
+      );
+    };
+
+    it.each(['gemini-2.5-pro', 'gemini-3-pro-preview'])(
+      'should require a verbatim <decisions> record for model %s',
+      async (model) => {
+        vi.mocked(mockConfig.getActiveModel).mockReturnValue(model);
+        await compressWith(decisionHistory);
+
+        const systemText = (
+          vi.mocked(mockConfig.getBaseLlmClient().generateContent).mock
+            .calls[0][0].systemInstruction as Part
+        ).text;
+        expect(systemText).toContain('<decisions>');
+        expect(systemText).toContain('A short user answer is not filler');
+        expect(systemText).toContain(
+          'A question is open only if the history contains no answer to it',
+        );
+      },
+    );
+
+    it('should let a recorded answer override an open question in the previous snapshot', async () => {
+      await compressWith([
+        {
+          role: 'user',
+          parts: [
+            {
+              text: '<state_snapshot><task_state>11. [TODO] Migration strategy: Open - awaiting user decision.</task_state></state_snapshot>',
+            },
+          ],
+        },
+        ...decisionHistory,
+      ]);
+
+      const firstCall = vi.mocked(mockConfig.getBaseLlmClient().generateContent)
+        .mock.calls[0][0];
+      const lastContent = firstCall.contents?.[firstCall.contents.length - 1];
+      expect(lastContent?.parts?.[0].text).toContain('the answer wins');
+    });
+
+    it('should not present the compressed snapshot as a user message', async () => {
+      const result = await compressWith(decisionHistory);
+
+      const acknowledgement = result.newHistory![1];
+      expect(acknowledgement.role).toBe('model');
+      expect(acknowledgement.parts?.[0].text).toContain('not a user message');
+    });
+  });
+
   it('should include the approved plan path in the system instruction', async () => {
     const planPath = '/custom/plan/path.md';
     vi.mocked(mockConfig.getApprovedPlanPath).mockReturnValue(planPath);
@@ -544,7 +619,11 @@ describe('ChatCompressionService', () => {
     };
     const ackTurn: Content = {
       role: 'model',
-      parts: [{ text: 'Got it. Thanks for the additional context!' }],
+      parts: [
+        {
+          text: 'Acknowledged. The message above is the compressed <state_snapshot>, not a user message. Continue the task from it.',
+        },
+      ],
     };
 
     it('should not retry when the first pass already fits the window', async () => {

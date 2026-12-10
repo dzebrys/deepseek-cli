@@ -418,7 +418,7 @@ export class ChatCompressionService {
       );
 
       const anchorInstruction = hasPreviousSnapshot
-        ? 'A previous <state_snapshot> exists in the history. You MUST integrate all still-relevant information from that snapshot into the new one, updating it with the more recent events. Do not lose established constraints or critical knowledge.'
+        ? 'A previous <state_snapshot> exists in the history. You MUST integrate all still-relevant information from that snapshot into the new one, updating it with the more recent events. Do not lose established constraints or critical knowledge. Copy every <decisions> entry forward verbatim. If the previous snapshot lists a question as open and the history contains an answer, the answer wins: record it in <decisions> and stop listing the question as open.'
         : 'Generate a new <state_snapshot> based on the provided history.';
 
       attemptedSummary = true;
@@ -455,7 +455,11 @@ export class ChatCompressionService {
         },
         {
           role: 'model',
-          parts: [{ text: 'Got it. Thanks for the additional context!' }],
+          parts: [
+            {
+              text: 'Acknowledged. The message above is the compressed <state_snapshot>, not a user message. Continue the task from it.',
+            },
+          ],
         },
         ...historyToKeepTruncated,
       ];

@@ -910,6 +910,8 @@ First, you will think through the entire history in a private <scratchpad>. Revi
 
 After your reasoning is complete, generate the final <state_snapshot> XML object. Be incredibly dense with information. Omit any irrelevant conversational filler.${planPreservation}
 
+A short user answer is not filler. It is the densest possible user directive, and it closes a question. Record every answer the user gave, verbatim, in <decisions>. Never list a question that has an answer as open, pending, or blocking.
+
 The structure MUST be as follows:
 
 <state_snapshot>
@@ -921,6 +923,15 @@ The structure MUST be as follows:
         <!-- Explicit constraints, preferences, or technical rules established by the user or discovered during development. -->
         <!-- Example: "Use tailwind for styling", "Keep functions under 20 lines", "Avoid modifying the 'legacy/' directory." -->
     </active_constraints>
+
+    <decisions>
+        <!-- Answers the user already gave. These questions are closed; never ask them again. -->
+        <!-- Format: Question -> Answer, with the answer quoted verbatim. -->
+        <!-- Example:
+         - Migration strategy -> option 2 (verbatim: "B option 2")
+         - Auth provider -> magic links (verbatim: "magic links")
+        -->
+    </decisions>
 
     <key_knowledge>
         <!-- Crucial facts and technical discoveries. -->
@@ -954,6 +965,7 @@ The structure MUST be as follows:
 
     <task_state>
         <!-- The current plan and the IMMEDIATE next step. -->
+        <!-- List open questions separately. A question is open only if the history contains no answer to it. -->
         <!-- Example:
          1. [DONE] Map existing API endpoints.
          2. [IN PROGRESS] Implement OAuth2 flow. <-- CURRENT FOCUS
