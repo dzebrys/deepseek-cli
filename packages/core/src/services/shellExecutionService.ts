@@ -90,7 +90,8 @@ export const GEMINI_CLI_IDENTIFICATION_ENV_VAR_VALUE = '1';
 export const SCROLLBACK_LIMIT = 50000;
 
 const BASH_SHOPT_OPTIONS = 'promptvars nullglob extglob nocaseglob dotglob';
-const BASH_SHOPT_GUARD = `shopt -u ${BASH_SHOPT_OPTIONS}; sudo() { if [ -n "$SUDO_ASKPASS" ]; then command sudo -A "$@"; else command sudo "$@"; fi; };`;
+const BASH_SHOPT_GUARD = `shopt -u ${BASH_SHOPT_OPTIONS};`;
+const BASH_SUDO_WRAPPER = `sudo() { if [ -n "$SUDO_ASKPASS" ]; then command sudo -A "$@"; else command sudo "$@"; fi; };`;
 
 function ensurePromptvarsDisabled(command: string, shell: ShellType): string {
   if (shell !== 'bash') {
@@ -102,7 +103,13 @@ function ensurePromptvarsDisabled(command: string, shell: ShellType): string {
     return command;
   }
 
-  return `${BASH_SHOPT_GUARD} ${command}`;
+  // The sudo wrapper only earns its place when a sudo password is pending for
+  // this session. Without one it would rewrite every command string for no gain.
+  const guard = getSudoPassword()
+    ? `${BASH_SHOPT_GUARD} ${BASH_SUDO_WRAPPER}`
+    : BASH_SHOPT_GUARD;
+
+  return `${guard} ${command}`;
 }
 
 // On Windows, a new ConPTY session inherits its codepage from the system
@@ -612,8 +619,6 @@ export class ShellExecutionService {
       PAGER: shellExecutionConfig.pager ?? 'cat',
       GIT_PAGER: shellExecutionConfig.pager ?? 'cat',
       SUDO_ASKPASS: askPassScript,
-      SSH_ASKPASS: askPassScript,
-      GIT_ASKPASS: askPassScript,
       SUDO_ASKPASS_REQUIRE: 'force',
     };
 
@@ -675,6 +680,10 @@ export class ShellExecutionService {
 
     Object.assign(baseEnv, {
       GIT_TERMINAL_PROMPT: '0',
+      // Credential prompts stay disabled. The askpass helper exists for sudo,
+      // which reads SUDO_ASKPASS, not for git or ssh.
+      GIT_ASKPASS: '',
+      SSH_ASKPASS: '',
       GH_PROMPT_DISABLED: '1',
       GCM_INTERACTIVE: 'never',
       DISPLAY: '',

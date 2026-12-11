@@ -775,7 +775,7 @@ Response: ${rawResponseText}`;
 
   async execute({ abortSignal: signal }: ExecuteOptions): Promise<ToolResult> {
     const isDeepSeekAuth =
-      this.context.config?.getContentGeneratorConfig()?.authType ===
+      this.context.config?.getContentGeneratorConfig?.()?.authType ===
       AuthType.USE_DEEPSEEK;
 
     if (this.context.config.getDirectWebFetch() || isDeepSeekAuth) {
