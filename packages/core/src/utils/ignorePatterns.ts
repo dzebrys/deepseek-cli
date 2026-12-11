@@ -6,7 +6,7 @@
 
 import path from 'node:path';
 import type { Config } from '../config/config.js';
-import { getCurrentGeminiMdFilename } from '../tools/memoryTool.js';
+import { getAllGeminiMdFilenames } from '../tools/memoryTool.js';
 
 /**
  * Common ignore patterns used across multiple tools for basic exclusions.
@@ -160,9 +160,9 @@ export class FileExclusions {
       patterns.push(...DEFAULT_FILE_EXCLUDES);
     }
 
-    // Add dynamic patterns (like current Gemini MD filename)
+    // Add dynamic patterns (like the loaded context filenames)
     if (includeDynamicPatterns) {
-      patterns.push(`**/${getCurrentGeminiMdFilename()}`);
+      patterns.push(...getAllGeminiMdFilenames().map((name) => `**/${name}`));
     }
 
     // Add custom patterns from configuration

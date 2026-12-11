@@ -17,6 +17,7 @@ import { ClassifierStrategy } from './strategies/classifierStrategy.js';
 import { NumericalClassifierStrategy } from './strategies/numericalClassifierStrategy.js';
 import { CompositeStrategy } from './strategies/compositeStrategy.js';
 import { FallbackStrategy } from './strategies/fallbackStrategy.js';
+import { DeepSeekClassifierStrategy } from './strategies/deepseekClassifierStrategy.js';
 import { OverrideStrategy } from './strategies/overrideStrategy.js';
 import { ApprovalModeStrategy } from './strategies/approvalModeStrategy.js';
 
@@ -39,9 +40,14 @@ export class ModelRouterService {
   private initializeDefaultStrategy(): TerminalStrategy {
     const strategies: RoutingStrategy[] = [];
 
-    // Order matters here. Fallback and override are checked first.
+    // Order matters here. Fallback is checked first.
     strategies.push(new FallbackStrategy());
+
+    // Explicit user model selection is strictly respected first.
     strategies.push(new OverrideStrategy());
+
+    // DeepSeek classifier is used for auto-routing when model is 'auto'.
+    strategies.push(new DeepSeekClassifierStrategy());
 
     // Approval mode is next.
     strategies.push(new ApprovalModeStrategy());

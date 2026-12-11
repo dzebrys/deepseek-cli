@@ -3704,6 +3704,13 @@ describe('useGeminiStream', () => {
           expectedMessage:
             'Sending this message (30 tokens) might exceed the context window limit (70 tokens left). Please try reducing the size of your message or use the `/compress` command to compress the chat history.',
         },
+        {
+          name: 'explaining the overflow when the history is already over the limit',
+          requestTokens: 465,
+          remainingTokens: -1513,
+          expectedMessage:
+            'The chat history is already 1,513 tokens over the context window limit, so this message cannot be sent. Compression could not free enough space. Start a new session or reduce project context files.',
+        },
       ])(
         'should add message $name',
         async ({ requestTokens, remainingTokens, expectedMessage }) => {

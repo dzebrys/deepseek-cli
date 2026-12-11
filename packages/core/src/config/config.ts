@@ -38,6 +38,7 @@ import { RipGrepTool, resolveRipgrepPath } from '../tools/ripGrep.js';
 import { GlobTool } from '../tools/glob.js';
 import { ActivateSkillTool } from '../tools/activate-skill.js';
 import { EditTool } from '../tools/edit.js';
+import { ApplyPatchTool } from '../tools/apply-patch.js';
 import { ShellTool } from '../tools/shell.js';
 import {
   resetAcknowledgedUntrustedFlags,
@@ -59,6 +60,8 @@ import { EnterPlanModeTool } from '../tools/enter-plan-mode.js';
 import {
   ListBackgroundProcessesTool,
   ReadBackgroundOutputTool,
+  KillBackgroundProcessTool,
+  WriteBackgroundInputTool,
 } from '../tools/shellBackgroundTools.js';
 import { GeminiClient } from '../core/client.js';
 import { BaseLlmClient } from '../core/baseLlmClient.js';
@@ -1938,6 +1941,240 @@ export class Config implements McpContext, AgentLoopContext {
     return this.model;
   }
 
+  private _temperature: number = (() => {
+    try {
+      const stateDir = path.join(
+        process.env['HOME'] || (process.env['USERPROFILE'] ?? '') || '/tmp',
+        '.deepseek',
+      );
+      const file = path.join(stateDir, 'flash_settings.json');
+      if (fs.existsSync(file)) {
+        const data = JSON.parse(fs.readFileSync(file, 'utf-8'));
+        if (typeof data.temperature === 'number') return data.temperature;
+      }
+    } catch {}
+    return 1.0;
+  })();
+
+  getTemperature(): number {
+    return this._temperature;
+  }
+
+  setTemperature(temp: number, persist: boolean = false): void {
+    this._temperature = Math.max(0.0, Math.min(2.0, Number(temp.toFixed(2))));
+    if (persist) {
+      this.saveFlashSettings(true);
+    }
+  }
+
+  private _reasoningEffort: 'low' | 'medium' | 'high' = (() => {
+    try {
+      const stateDir = path.join(
+        process.env['HOME'] || (process.env['USERPROFILE'] ?? '') || '/tmp',
+        '.deepseek',
+      );
+      const file = path.join(stateDir, 'flash_settings.json');
+      if (fs.existsSync(file)) {
+        const data = JSON.parse(fs.readFileSync(file, 'utf-8'));
+        if (
+          data.reasoningEffort === 'low' ||
+          data.reasoningEffort === 'medium' ||
+          data.reasoningEffort === 'high'
+        ) {
+          return data.reasoningEffort;
+        }
+      }
+    } catch {}
+    return 'medium';
+  })();
+
+  getReasoningEffort(): 'low' | 'medium' | 'high' {
+    return this._reasoningEffort;
+  }
+
+  setReasoningEffort(
+    effort: 'low' | 'medium' | 'high',
+    persist: boolean = false,
+  ): void {
+    this._reasoningEffort = effort;
+    if (persist) {
+      this.saveFlashSettings(true);
+    }
+  }
+
+  private _searchReasoningEffort: 'low' | 'medium' | 'high' = (() => {
+    try {
+      const stateDir = path.join(
+        process.env['HOME'] || (process.env['USERPROFILE'] ?? '') || '/tmp',
+        '.deepseek',
+      );
+      const file = path.join(stateDir, 'flash_settings.json');
+      if (fs.existsSync(file)) {
+        const data = JSON.parse(fs.readFileSync(file, 'utf-8'));
+        if (
+          data.searchReasoningEffort === 'low' ||
+          data.searchReasoningEffort === 'medium' ||
+          data.searchReasoningEffort === 'high'
+        ) {
+          return data.searchReasoningEffort;
+        }
+      }
+    } catch {}
+    return 'low';
+  })();
+
+  getSearchReasoningEffort(): 'low' | 'medium' | 'high' {
+    return this._searchReasoningEffort;
+  }
+
+  setSearchReasoningEffort(
+    effort: 'low' | 'medium' | 'high',
+    persist: boolean = false,
+  ): void {
+    this._searchReasoningEffort = effort;
+    if (persist) {
+      this.saveFlashSettings(true);
+    }
+  }
+
+  saveFlashSettings(persist: boolean): void {
+    try {
+      const stateDir = path.join(
+        process.env['HOME'] || (process.env['USERPROFILE'] ?? '') || '/tmp',
+        '.deepseek',
+      );
+      const file = path.join(stateDir, 'flash_settings.json');
+      if (persist) {
+        fs.mkdirSync(stateDir, { recursive: true });
+        fs.writeFileSync(
+          file,
+          JSON.stringify(
+            {
+              temperature: this._temperature,
+              reasoningEffort: this._reasoningEffort,
+              searchReasoningEffort: this._searchReasoningEffort,
+            },
+            null,
+            2,
+          ),
+          'utf-8',
+        );
+      }
+    } catch {}
+  }
+
+  private _proReasoningEffort: 'low' | 'medium' | 'high' | 'max' = (() => {
+    try {
+      const stateDir = path.join(
+        process.env['HOME'] || (process.env['USERPROFILE'] ?? '') || '/tmp',
+        '.deepseek',
+      );
+      const file = path.join(stateDir, 'pro_settings.json');
+      if (fs.existsSync(file)) {
+        const data = JSON.parse(fs.readFileSync(file, 'utf-8'));
+        if (
+          data.reasoningEffort === 'low' ||
+          data.reasoningEffort === 'medium' ||
+          data.reasoningEffort === 'high' ||
+          data.reasoningEffort === 'max'
+        ) {
+          return data.reasoningEffort;
+        }
+      }
+    } catch {}
+    return 'high';
+  })();
+
+  getProReasoningEffort(): 'low' | 'medium' | 'high' | 'max' {
+    return this._proReasoningEffort;
+  }
+
+  setProReasoningEffort(
+    effort: 'low' | 'medium' | 'high' | 'max',
+    persist: boolean = false,
+  ): void {
+    this._proReasoningEffort = effort;
+    if (persist) {
+      this.saveProSettings(true);
+    }
+  }
+
+  private _proSearchReasoningEffort: 'low' | 'medium' | 'high' | 'max' =
+    (() => {
+      try {
+        const stateDir = path.join(
+          process.env['HOME'] || (process.env['USERPROFILE'] ?? '') || '/tmp',
+          '.deepseek',
+        );
+        const file = path.join(stateDir, 'pro_settings.json');
+        if (fs.existsSync(file)) {
+          const data = JSON.parse(fs.readFileSync(file, 'utf-8'));
+          if (
+            data.searchReasoningEffort === 'low' ||
+            data.searchReasoningEffort === 'medium' ||
+            data.searchReasoningEffort === 'high' ||
+            data.searchReasoningEffort === 'max'
+          ) {
+            return data.searchReasoningEffort;
+          }
+        }
+      } catch {}
+      return 'high';
+    })();
+
+  getProSearchReasoningEffort(): 'low' | 'medium' | 'high' | 'max' {
+    return this._proSearchReasoningEffort;
+  }
+
+  setProSearchReasoningEffort(
+    effort: 'low' | 'medium' | 'high' | 'max',
+    persist: boolean = false,
+  ): void {
+    this._proSearchReasoningEffort = effort;
+    if (persist) {
+      this.saveProSettings(true);
+    }
+  }
+
+  saveProSettings(persist: boolean): void {
+    try {
+      const stateDir = path.join(
+        process.env['HOME'] || (process.env['USERPROFILE'] ?? '') || '/tmp',
+        '.deepseek',
+      );
+      const file = path.join(stateDir, 'pro_settings.json');
+      if (persist) {
+        fs.mkdirSync(stateDir, { recursive: true });
+        fs.writeFileSync(
+          file,
+          JSON.stringify(
+            {
+              reasoningEffort: this._proReasoningEffort,
+              searchReasoningEffort: this._proSearchReasoningEffort,
+            },
+            null,
+            2,
+          ),
+          'utf-8',
+        );
+      }
+    } catch {}
+  }
+
+  private _assistantPrefix?: string;
+
+  getAssistantPrefix(): string | undefined {
+    return this._assistantPrefix;
+  }
+
+  setAssistantPrefix(prefix: string | undefined): void {
+    this._assistantPrefix = prefix;
+  }
+
+  clearAssistantPrefix(): void {
+    this._assistantPrefix = undefined;
+  }
+
   getDisableLoopDetection(): boolean {
     return this.disableLoopDetection ?? false;
   }
@@ -3625,8 +3862,13 @@ export class Config implements McpContext, AgentLoopContext {
           ?.boolValue ?? false
       );
     })();
-
-    if (hasAccess) {
+    // Used to set default flash models based on access
+    // TODO: Remove once the experiment for 3_5 flash rollut can be cleaned up.
+    if (authType === AuthType.USE_DEEPSEEK) {
+      setFlashModels('deepseek-v4-flash', 'deepseek-v4-flash');
+    } else if (hasAccess) {
+      // Gemini API key users should have the ability to manually select the
+      // old preview flash model.
       if (authType === AuthType.USE_GEMINI) {
         setFlashModels('gemini-3-flash-preview', LATEST_GEMINI_FLASH_MODEL);
       } else {
@@ -4089,6 +4331,9 @@ export class Config implements McpContext, AgentLoopContext {
     maybeRegister(EditTool, () =>
       registry.registerTool(new EditTool(this, this.messageBus)),
     );
+    maybeRegister(ApplyPatchTool, () =>
+      registry.registerTool(new ApplyPatchTool(this, this.messageBus)),
+    );
     maybeRegister(WriteFileTool, () =>
       registry.registerTool(new WriteFileTool(this, this.messageBus)),
     );
@@ -4112,6 +4357,16 @@ export class Config implements McpContext, AgentLoopContext {
     maybeRegister(ReadBackgroundOutputTool, () =>
       registry.registerTool(
         new ReadBackgroundOutputTool(this, this.messageBus),
+      ),
+    );
+    maybeRegister(KillBackgroundProcessTool, () =>
+      registry.registerTool(
+        new KillBackgroundProcessTool(this, this.messageBus),
+      ),
+    );
+    maybeRegister(WriteBackgroundInputTool, () =>
+      registry.registerTool(
+        new WriteBackgroundInputTool(this, this.messageBus),
       ),
     );
     maybeRegister(WebSearchTool, () =>

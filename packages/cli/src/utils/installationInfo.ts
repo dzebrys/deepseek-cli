@@ -35,7 +35,7 @@ export interface InstallationInfo {
 
 export function getInstallationInfo(
   projectRoot: string,
-  isAutoUpdateEnabled: boolean,
+  _isAutoUpdateEnabled: boolean,
 ): InstallationInfo {
   const cliPath = process.argv[1];
   if (!cliPath) {
@@ -81,45 +81,34 @@ export function getInstallationInfo(
 
     // Check for Volta
     if (realPath.includes('/.volta/') || realPath.includes('/Volta/')) {
-      const updateCommand = 'volta install @google/gemini-cli@latest';
+      const updateCommand = 'volta install @dzebrys/deepseek-cli@latest';
       return {
         packageManager: PackageManager.VOLTA,
         isGlobal: true,
         updateCommand,
-        updateMessage: isAutoUpdateEnabled
-          ? 'Installed with Volta. Attempting to automatically update now...'
-          : `Please run ${updateCommand} to update`,
+        updateMessage: `Run ${updateCommand} to update`,
       };
     }
 
     // Check for pnpm
-    if (
-      realPath.includes('/.pnpm/global') ||
-      realPath.includes('/.local/share/pnpm') ||
-      realPath.includes('/Library/pnpm/global/') ||
-      realPath.includes('/AppData/Local/pnpm/global/')
-    ) {
-      const updateCommand = 'pnpm add -g @google/gemini-cli@latest';
+    if (realPath.includes('/pnpm/global') || realPath.includes('/.pnpm')) {
+      const updateCommand = 'pnpm add -g @dzebrys/deepseek-cli@latest';
       return {
         packageManager: PackageManager.PNPM,
         isGlobal: true,
         updateCommand,
-        updateMessage: isAutoUpdateEnabled
-          ? 'Installed with pnpm. Attempting to automatically update now...'
-          : `Please run ${updateCommand} to update`,
+        updateMessage: `Run ${updateCommand} to update`,
       };
     }
 
     // Check for yarn
     if (realPath.includes('/.yarn/global')) {
-      const updateCommand = 'yarn global add @google/gemini-cli@latest';
+      const updateCommand = 'yarn global add @dzebrys/deepseek-cli@latest';
       return {
         packageManager: PackageManager.YARN,
         isGlobal: true,
         updateCommand,
-        updateMessage: isAutoUpdateEnabled
-          ? 'Installed with yarn. Attempting to automatically update now...'
-          : `Please run ${updateCommand} to update`,
+        updateMessage: `Run ${updateCommand} to update`,
       };
     }
 
@@ -132,14 +121,12 @@ export function getInstallationInfo(
       };
     }
     if (realPath.includes('/.bun/install/global')) {
-      const updateCommand = 'bun add -g @google/gemini-cli@latest';
+      const updateCommand = 'bun add -g @dzebrys/deepseek-cli@latest';
       return {
         packageManager: PackageManager.BUN,
         isGlobal: true,
         updateCommand,
-        updateMessage: isAutoUpdateEnabled
-          ? 'Installed with bun. Attempting to automatically update now...'
-          : `Please run ${updateCommand} to update`,
+        updateMessage: `Run ${updateCommand} to update`,
       };
     }
 
@@ -209,14 +196,12 @@ export function getInstallationInfo(
     }
 
     // Assume global npm
-    const updateCommand = 'npm install -g @google/gemini-cli@latest';
+    const updateCommand = 'npm install -g @dzebrys/deepseek-cli@latest';
     return {
       packageManager: PackageManager.NPM,
       isGlobal: true,
       updateCommand,
-      updateMessage: isAutoUpdateEnabled
-        ? 'Installed with npm. Attempting to automatically update now...'
-        : `Please run ${updateCommand} to update`,
+      updateMessage: `Run ${updateCommand} to update`,
     };
   } catch (error) {
     debugLogger.log(error);

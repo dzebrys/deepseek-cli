@@ -515,9 +515,9 @@ export class IdeClient {
       return;
     }
 
-    this.client.setNotificationHandler(
+    (this.client as any).setNotificationHandler(
       IdeContextNotificationSchema,
-      (notification) => {
+      (notification: any) => {
         ideContextStore.set(notification.params);
         const isTrusted = notification.params.workspaceState?.isTrusted;
         if (isTrusted !== undefined) {
@@ -542,9 +542,9 @@ export class IdeClient {
         true,
       );
     };
-    this.client.setNotificationHandler(
+    (this.client as any).setNotificationHandler(
       IdeDiffAcceptedNotificationSchema,
-      (notification) => {
+      (notification: any) => {
         const { filePath, content } = notification.params;
         const resolver = this.diffResponses.get(filePath);
         if (resolver) {
@@ -556,9 +556,9 @@ export class IdeClient {
       },
     );
 
-    this.client.setNotificationHandler(
+    (this.client as any).setNotificationHandler(
       IdeDiffRejectedNotificationSchema,
-      (notification) => {
+      (notification: any) => {
         const { filePath } = notification.params;
         const resolver = this.diffResponses.get(filePath);
         if (resolver) {
@@ -572,9 +572,9 @@ export class IdeClient {
 
     // For backwards compatibility. Newer extension versions will only send
     // IdeDiffRejectedNotificationSchema.
-    this.client.setNotificationHandler(
+    (this.client as any).setNotificationHandler(
       IdeDiffClosedNotificationSchema,
-      (notification) => {
+      (notification: any) => {
         const { filePath } = notification.params;
         const resolver = this.diffResponses.get(filePath);
         if (resolver) {

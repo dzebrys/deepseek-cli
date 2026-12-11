@@ -198,7 +198,7 @@ export const READ_FILE_DISPLAY_NAME = 'ReadFile';
 export const GLOB_DISPLAY_NAME = 'FindFiles';
 export const LS_DISPLAY_NAME = 'ReadFolder';
 export const GREP_DISPLAY_NAME = 'SearchText';
-export const WEB_SEARCH_DISPLAY_NAME = 'GoogleSearch';
+export const WEB_SEARCH_DISPLAY_NAME = 'WebSearch';
 export const WEB_FETCH_DISPLAY_NAME = 'WebFetch';
 export const READ_MANY_FILES_DISPLAY_NAME = 'ReadManyFiles';
 
@@ -245,6 +245,11 @@ import {
   MCP_TOOL_PREFIX,
 } from './mcp-tool.js';
 
+export const LIST_BACKGROUND_PROCESSES_TOOL_NAME = 'list_background_processes';
+export const READ_BACKGROUND_OUTPUT_TOOL_NAME = 'read_background_output';
+export const KILL_BACKGROUND_PROCESS_TOOL_NAME = 'kill_background_process';
+export const WRITE_BACKGROUND_INPUT_TOOL_NAME = 'write_background_input';
+
 export const ALL_BUILTIN_TOOL_NAMES = [
   GLOB_TOOL_NAME,
   WRITE_TODOS_TOOL_NAME,
@@ -273,6 +278,10 @@ export const ALL_BUILTIN_TOOL_NAMES = [
   AGENT_TOOL_NAME,
   READ_MCP_RESOURCE_TOOL_NAME,
   LIST_MCP_RESOURCES_TOOL_NAME,
+  LIST_BACKGROUND_PROCESSES_TOOL_NAME,
+  READ_BACKGROUND_OUTPUT_TOOL_NAME,
+  KILL_BACKGROUND_PROCESS_TOOL_NAME,
+  WRITE_BACKGROUND_INPUT_TOOL_NAME,
 ] as const;
 
 /**

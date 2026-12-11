@@ -9,9 +9,7 @@ import type { ModelConfigServiceConfig } from '../services/modelConfigService.js
 import {
   DEFAULT_THINKING_MODE,
   BASE_GEMINI_FLASH_MODEL,
-  LATEST_GEMINI_FLASH_MODEL,
   BASE_GEMINI_FLASH_LITE_MODEL,
-  LATEST_GEMINI_FLASH_LITE_MODEL,
   DEFAULT_GEMINI_MODEL,
 } from './models.js';
 
@@ -66,6 +64,18 @@ export const DEFAULT_MODEL_CONFIGS: ModelConfigServiceConfig = {
     // ensure these model configs can be used interactively.
     // TODO(joshualitt): Introduce internal base configs for the various models,
     // note: we will have to think carefully about names.
+    'deepseek-v4-flash': {
+      extends: 'chat-base-3',
+      modelConfig: {
+        model: 'deepseek-v4-flash',
+      },
+    },
+    'deepseek-v4-pro': {
+      extends: 'chat-base-3',
+      modelConfig: {
+        model: 'deepseek-v4-pro',
+      },
+    },
     'gemini-3-pro-preview': {
       extends: 'chat-base-3',
       modelConfig: {
@@ -306,27 +316,27 @@ export const DEFAULT_MODEL_CONFIGS: ModelConfigServiceConfig = {
     },
     'chat-compression-2.5-pro': {
       modelConfig: {
-        model: 'gemini-2.5-pro',
+        model: 'deepseek-v4-pro',
       },
     },
     'chat-compression-2.5-flash': {
       modelConfig: {
-        model: 'gemini-2.5-flash',
+        model: 'deepseek-v4-flash',
       },
     },
     'chat-compression-2.5-flash-lite': {
       modelConfig: {
-        model: 'gemini-2.5-flash-lite',
+        model: 'deepseek-v4-flash',
       },
     },
     'chat-compression-default': {
       modelConfig: {
-        model: 'gemini-3-pro-preview',
+        model: 'deepseek-v4-pro',
       },
     },
     'agent-history-provider-summarizer': {
       modelConfig: {
-        model: 'gemini-3-flash-preview',
+        model: 'deepseek-v4-flash',
       },
     },
   },
@@ -436,6 +446,23 @@ export const DEFAULT_MODEL_CONFIGS: ModelConfigServiceConfig = {
       features: { thinking: true, multimodalToolUse: false },
     },
 
+    'deepseek-v4-flash': {
+      displayName: 'DeepSeek V4 Flash',
+      tier: 'flash',
+      family: 'deepseek-v4',
+      isPreview: false,
+      isVisible: true,
+      features: { thinking: true, multimodalToolUse: false },
+    },
+    'deepseek-v4-pro': {
+      displayName: 'DeepSeek V4 Pro',
+      tier: 'pro',
+      family: 'deepseek-v4',
+      isPreview: false,
+      isVisible: true,
+      features: { thinking: true, multimodalToolUse: false },
+    },
+
     // Aliases
     auto: {
       displayName: 'Auto',
@@ -476,6 +503,12 @@ export const DEFAULT_MODEL_CONFIGS: ModelConfigServiceConfig = {
     },
   },
   modelIdResolutions: {
+    'deepseek-v4-flash': {
+      default: 'deepseek-v4-flash',
+    },
+    'deepseek-v4-pro': {
+      default: 'deepseek-v4-pro',
+    },
     'gemma-4-31b-it': {
       default: 'gemma-4-31b-it',
     },
@@ -484,193 +517,57 @@ export const DEFAULT_MODEL_CONFIGS: ModelConfigServiceConfig = {
     },
 
     'gemini-3.1-pro-preview': {
-      default: 'gemini-3.1-pro-preview',
-      contexts: [
-        { condition: { hasAccessToPreview: false }, target: 'gemini-2.5-pro' },
-        {
-          condition: { useCustomTools: true },
-          target: 'gemini-3.1-pro-preview-customtools',
-        },
-      ],
+      default: 'deepseek-v4-pro',
     },
     'gemini-3.1-pro-preview-customtools': {
-      default: 'gemini-3.1-pro-preview-customtools',
-      contexts: [
-        { condition: { hasAccessToPreview: false }, target: 'gemini-2.5-pro' },
-      ],
+      default: 'deepseek-v4-pro',
     },
     'gemini-3-flash-preview': {
-      default: 'gemini-3-flash-preview',
-      contexts: [
-        {
-          condition: { hasAccessToPreview: false, useLatestFlash: true },
-          target: LATEST_GEMINI_FLASH_MODEL,
-        },
-        {
-          condition: { hasAccessToPreview: false, useLatestFlash: false },
-          target: BASE_GEMINI_FLASH_MODEL,
-        },
-      ],
+      default: 'deepseek-v4-flash',
     },
-    [BASE_GEMINI_FLASH_MODEL]: {
-      default: BASE_GEMINI_FLASH_MODEL,
-      contexts: [
-        {
-          condition: { useLatestFlash: true },
-          target: LATEST_GEMINI_FLASH_MODEL,
-        },
-      ],
-    },
-    [LATEST_GEMINI_FLASH_MODEL]: {
-      default: LATEST_GEMINI_FLASH_MODEL,
-      contexts: [
-        {
-          condition: { useLatestFlash: false },
-          target: BASE_GEMINI_FLASH_MODEL,
-        },
-      ],
+    'gemini-3.5-flash': {
+      default: 'deepseek-v4-flash',
     },
     'gemini-2.5-flash': {
-      default: 'gemini-2.5-flash',
+      default: 'deepseek-v4-flash',
+    },
+    'gemini-2.5-pro': {
+      default: 'deepseek-v4-pro',
     },
     'gemini-3-pro-preview': {
-      default: 'gemini-3-pro-preview',
-      contexts: [
-        { condition: { hasAccessToPreview: false }, target: 'gemini-2.5-pro' },
-        {
-          condition: { useGemini3_1: true, useCustomTools: true },
-          target: 'gemini-3.1-pro-preview-customtools',
-        },
-        {
-          condition: { useGemini3_1: true },
-          target: 'gemini-3.1-pro-preview',
-        },
-      ],
+      default: 'deepseek-v4-pro',
     },
     auto: {
-      default: 'gemini-3-pro-preview',
-      contexts: [
-        { condition: { hasAccessToPreview: false }, target: 'gemini-2.5-pro' },
-        {
-          condition: { useGemini3_1: true, useCustomTools: true },
-          target: 'gemini-3.1-pro-preview-customtools',
-        },
-        {
-          condition: { useGemini3_1: true },
-          target: 'gemini-3.1-pro-preview',
-        },
-      ],
+      default: 'deepseek-v4-flash',
     },
     pro: {
-      default: 'gemini-3-pro-preview',
-      contexts: [
-        { condition: { hasAccessToPreview: false }, target: 'gemini-2.5-pro' },
-        {
-          condition: { useGemini3_1: true, useCustomTools: true },
-          target: 'gemini-3.1-pro-preview-customtools',
-        },
-        {
-          condition: { useGemini3_1: true },
-          target: 'gemini-3.1-pro-preview',
-        },
-      ],
+      default: 'deepseek-v4-pro',
     },
-    [BASE_GEMINI_FLASH_LITE_MODEL]: {
-      default: BASE_GEMINI_FLASH_LITE_MODEL,
-      contexts: [
-        {
-          condition: { useLatestFlashLite: true },
-          target: LATEST_GEMINI_FLASH_LITE_MODEL,
-        },
-      ],
-    },
-    [LATEST_GEMINI_FLASH_LITE_MODEL]: {
-      default: LATEST_GEMINI_FLASH_LITE_MODEL,
-      contexts: [
-        {
-          condition: { useLatestFlashLite: false },
-          target: BASE_GEMINI_FLASH_LITE_MODEL,
-        },
-      ],
+    'gemini-3.1-flash-lite': {
+      default: 'deepseek-v4-flash',
     },
     flash: {
-      default: 'gemini-3-flash-preview',
-      contexts: [
-        {
-          condition: { useLatestFlash: true },
-          target: LATEST_GEMINI_FLASH_MODEL,
-        },
-        {
-          condition: { hasAccessToPreview: false },
-          target: BASE_GEMINI_FLASH_MODEL,
-        },
-      ],
+      default: 'deepseek-v4-flash',
     },
     'flash-lite': {
-      default: BASE_GEMINI_FLASH_LITE_MODEL,
-      contexts: [
-        {
-          condition: { useLatestFlashLite: true },
-          target: LATEST_GEMINI_FLASH_LITE_MODEL,
-        },
-      ],
+      default: 'deepseek-v4-flash',
     },
     'auto-gemini-3': {
-      default: 'gemini-3-pro-preview',
-      contexts: [
-        { condition: { hasAccessToPreview: false }, target: 'gemini-2.5-pro' },
-        {
-          condition: { useGemini3_1: true, useCustomTools: true },
-          target: 'gemini-3.1-pro-preview-customtools',
-        },
-        {
-          condition: { useGemini3_1: true },
-          target: 'gemini-3.1-pro-preview',
-        },
-      ],
+      default: 'deepseek-v4-flash',
     },
     'auto-gemini-2.5': {
-      default: 'gemini-2.5-pro',
+      default: 'deepseek-v4-flash',
     },
   },
   classifierIdResolutions: {
     flash: {
-      default: 'gemini-3-flash-preview',
-      contexts: [
-        {
-          condition: { useLatestFlash: true },
-          target: LATEST_GEMINI_FLASH_MODEL,
-        },
-        {
-          condition: { hasAccessToPreview: false },
-          target: BASE_GEMINI_FLASH_MODEL,
-        },
-        {
-          condition: { requestedModels: ['gemini-2.5-pro', 'auto-gemini-2.5'] },
-          target: BASE_GEMINI_FLASH_MODEL,
-        },
-      ],
+      default: 'deepseek-v4-flash',
+    },
+    'flash-lite': {
+      default: 'deepseek-v4-flash',
     },
     pro: {
-      default: 'gemini-3-pro-preview',
-      contexts: [
-        {
-          condition: { hasAccessToPreview: false },
-          target: 'gemini-2.5-pro',
-        },
-        {
-          condition: { requestedModels: ['gemini-2.5-pro', 'auto-gemini-2.5'] },
-          target: 'gemini-2.5-pro',
-        },
-        {
-          condition: { useGemini3_1: true, useCustomTools: true },
-          target: 'gemini-3.1-pro-preview-customtools',
-        },
-        {
-          condition: { useGemini3_1: true },
-          target: 'gemini-3.1-pro-preview',
-        },
-      ],
+      default: 'deepseek-v4-pro',
     },
   },
   modelChains: {

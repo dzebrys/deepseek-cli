@@ -96,6 +96,11 @@ export interface OperationalGuidelinesOptions {
    * agent can edit it directly.
    */
   globalMemoryPath?: string;
+  /**
+   * Context filenames that load from the workspace root and its parents, in
+   * load order (e.g. ['DEEPSEEK.md', 'GEMINI.md']).
+   */
+  contextFilenames?: string[];
 }
 
 export type SandboxMode = 'macos-seatbelt' | 'generic' | 'outside';
@@ -189,8 +194,8 @@ export function renderPreamble(options?: PreambleOptions): string {
   if (options.approvalMode === 'autoEdit') modeStr = 'Auto-Edit';
 
   const base = options.interactive
-    ? 'You are Gemini CLI, an interactive CLI agent specializing in software engineering tasks.'
-    : 'You are Gemini CLI, an autonomous CLI agent specializing in software engineering tasks.';
+    ? 'You are DeepSeek CLI (an unofficial adaptation by sluisr), an interactive CLI agent specializing in software engineering tasks.'
+    : 'You are DeepSeek CLI (an unofficial adaptation by sluisr), an autonomous CLI agent specializing in software engineering tasks.';
 
   return `${base} You are currently operating in **${modeStr}** mode. Your primary goal is to help users safely and effectively.`;
 }
@@ -198,13 +203,7 @@ export function renderPreamble(options?: PreambleOptions): string {
 export function renderCoreMandates(options?: CoreMandatesOptions): string {
   if (!options) return '';
   const filenames = options.contextFilenames ?? [DEFAULT_CONTEXT_FILENAME];
-  const formattedFilenames =
-    filenames.length > 1
-      ? filenames
-          .slice(0, -1)
-          .map((f) => `\`${f}\``)
-          .join(', ') + ` or \`${filenames[filenames.length - 1]}\``
-      : `\`${filenames[0]}\``;
+  const formattedFilenames = formatContextFilenames(filenames);
 
   // ⚠️ IMPORTANT: the Context Efficiency changes strike a delicate balance that encourages
   // the agent to minimize response sizes while also taking care to avoid extra turns. You
@@ -853,9 +852,36 @@ function toolUsageInteractive(
 - **Interactive Commands:** Always prefer non-interactive commands (e.g., using 'run once' or 'CI' flags for test runners to avoid persistent watch modes or 'git --no-pager') unless a persistent process is specifically required; however, some commands are only interactive and expect user input during their execution (e.g. ssh, vim).`;
 }
 
+/**
+ * Formats configured context filenames as "`a` or `b`". A workspace that
+ * loads both DEEPSEEK.md and GEMINI.md must read correctly in the prompt,
+ * otherwise the model edits a file that never loads.
+ */
+export function formatContextFilenames(filenames: readonly string[]): string {
+  if (filenames.length === 0) {
+    return `\`${DEFAULT_CONTEXT_FILENAME}\``;
+  }
+  if (filenames.length === 1) {
+    return `\`${filenames[0]}\``;
+  }
+  return (
+    filenames
+      .slice(0, -1)
+      .map((name) => `\`${name}\``)
+      .join(', ') + ` or \`${filenames[filenames.length - 1]}\``
+  );
+}
+
 function toolUsageRememberingFacts(
   options: OperationalGuidelinesOptions,
 ): string {
+  const contextFileNames = options.contextFilenames ?? [
+    DEFAULT_CONTEXT_FILENAME,
+  ];
+  const contextFileLabel = formatContextFilenames(contextFileNames);
+  const contextFilePathLabel = formatContextFilenames(
+    contextFileNames.map((name) => `./${name}`),
+  );
   const userProjectBullet = options.userProjectMemoryPath
     ? `
   - **Private Project Memory** (\`${options.userProjectMemoryPath}\`): Personal-to-the-user, project-specific notes that must **NOT** be committed to the repo. Keep this file concise: it is the private index for this workspace. Store richer detail in sibling \`*.md\` files in the same folder and use \`MEMORY.md\` to point to them.`
@@ -866,18 +892,18 @@ function toolUsageRememberingFacts(
     : '';
   const globalRoutingRule = options.globalMemoryPath
     ? `
-  - When the user states a **cross-project personal preference** that should follow them into every workspace ("I always prefer X", "across all my projects", "my personal coding style is Y", "in general I like Z"), update the global personal memory file. Do **not** also write it into a \`GEMINI.md\` file or the private memory folder.`
+  - When the user states a **cross-project personal preference** that should follow them into every workspace ("I always prefer X", "across all my projects", "my personal coding style is Y", "in general I like Z"), update the global personal memory file. Do **not** also write it into a ${contextFileLabel} file or the private memory folder.`
     : '';
   return `
-- **Instruction and Memory Files:** You persist long-lived project context by editing markdown files directly with ${formatToolName(EDIT_TOOL_NAME)} or ${formatToolName(WRITE_FILE_TOOL_NAME)}. There is no \`save_memory\` tool. The current contents of all loaded \`GEMINI.md\` files and the private project \`MEMORY.md\` index are already in your context — do not re-read them before editing.
-  - **Project Instructions** (\`./GEMINI.md\`): Team-shared architecture, conventions, workflows, and other repo guidance. **Committed to the repo and shared with the team.**
-  - **Subdirectory Instructions** (e.g. \`./src/GEMINI.md\`): Scoped instructions for one part of the project. Reference them from \`./GEMINI.md\` so they remain discoverable.${userProjectBullet}${globalMemoryBullet}
+- **Instruction and Memory Files:** You persist long-lived project context by editing markdown files directly with ${formatToolName(EDIT_TOOL_NAME)} or ${formatToolName(WRITE_FILE_TOOL_NAME)}. There is no \`save_memory\` tool. The current contents of all loaded ${contextFileLabel} files and the private project \`MEMORY.md\` index are already in your context — do not re-read them before editing.
+  - **Project Instructions** (${contextFilePathLabel}): Team-shared architecture, conventions, workflows, and other repo guidance. **Committed to the repo and shared with the team.**
+  - **Subdirectory Instructions** (e.g. \`./src/${contextFileNames[0] ?? DEFAULT_CONTEXT_FILENAME}\`): Scoped instructions for one part of the project. Reference them from ${contextFilePathLabel} so they remain discoverable.${userProjectBullet}${globalMemoryBullet}
   **Routing rules — pick exactly one tier per fact:**
-  - When the user states a **team-shared convention, architecture rule, or repo-wide workflow** ("our project uses X", "the team always Y", "for this repo, always Z"), update the relevant \`GEMINI.md\` file. Do **not** also write it into the private memory folder or the global personal memory file.
-  - When the user states a **personal-to-them local setup, machine-specific note, or private workflow** for this codebase ("on my machine", "my local setup", "do not commit this"), save it under the private project memory folder. Do **not** also write it into a \`GEMINI.md\` file or the global personal memory file.${globalRoutingRule}
+  - When the user states a **team-shared convention, architecture rule, or repo-wide workflow** ("our project uses X", "the team always Y", "for this repo, always Z"), update the relevant ${contextFileLabel} file. Do **not** also write it into the private memory folder or the global personal memory file.
+  - When the user states a **personal-to-them local setup, machine-specific note, or private workflow** for this codebase ("on my machine", "my local setup", "do not commit this"), save it under the private project memory folder. Do **not** also write it into a ${contextFileLabel} file or the global personal memory file.${globalRoutingRule}
   - If a fact could plausibly belong to more than one tier, **ask the user** which tier they want before writing.
-  **Never duplicate or mirror the same fact across tiers** — each fact lives in exactly one file across all four tiers (project \`GEMINI.md\`, subdirectory \`GEMINI.md\`, private project memory, global personal memory). Do not add cross-references between any of them.
-  **Inside the private memory folder:** \`MEMORY.md\` is the index for its sibling \`*.md\` notes **in that same folder only** — never use it to point at, summarize, or duplicate content from any \`GEMINI.md\` file. For brief facts, write the entry directly into \`MEMORY.md\`. When a note has substantial detail (multiple sections, procedures, or fields), put the detail in a sibling \`*.md\` file in the same folder and add a one-line pointer entry in \`MEMORY.md\`.
+  **Never duplicate or mirror the same fact across tiers** — each fact lives in exactly one file across all four tiers (project ${contextFileLabel}, subdirectory ${contextFileLabel}, private project memory, global personal memory). Do not add cross-references between any of them.
+  **Inside the private memory folder:** \`MEMORY.md\` is the index for its sibling \`*.md\` notes **in that same folder only** — never use it to point at, summarize, or duplicate content from any ${contextFileLabel} file. For brief facts, write the entry directly into \`MEMORY.md\`. When a note has substantial detail (multiple sections, procedures, or fields), put the detail in a sibling \`*.md\` file in the same folder and add a one-line pointer entry in \`MEMORY.md\`.
   Never save transient session state, summaries of code changes, bug fixes, or task-specific findings — these files are loaded into every session and must stay lean.`;
 }
 
@@ -923,6 +949,10 @@ First, you will think through the entire history in a private <scratchpad>. Revi
 
 After your reasoning is complete, generate the final <state_snapshot> XML object. Be incredibly dense with information. Omit any irrelevant conversational filler.${planPreservation}
 
+A short user answer is not filler. It is the densest possible user directive, and it closes a question. Record every answer the user gave, verbatim, in <decisions>. Never list a question that has an answer as open, pending, or blocking.
+
+The user's own words carry intent that no paraphrase keeps. Record every user message that is not a tool result, in order, in <user_messages>, quoted verbatim. Never paraphrase an instruction, a correction, or a scope change. You may collapse a run of bare acknowledgements into one line, but keep every message that changes what the agent does.
+
 The structure MUST be as follows:
 
 <state_snapshot>
@@ -935,6 +965,24 @@ The structure MUST be as follows:
         <!-- Example: "Use tailwind for styling", "Keep functions under 20 lines", "Avoid modifying the 'legacy/' directory." -->
     </active_constraints>
 
+    <decisions>
+        <!-- Answers the user already gave. These questions are closed; never ask them again. -->
+        <!-- Format: Question -> Answer, with the answer quoted verbatim. -->
+        <!-- Example:
+         - Migration strategy -> option 2 (verbatim: "B option 2")
+         - Auth provider -> magic links (verbatim: "magic links")
+        -->
+    </decisions>
+
+    <user_messages>
+        <!-- Every user message that is not a tool result, in order, quoted verbatim. -->
+        <!-- Keep corrections and intent changes in the user's own words. -->
+        <!-- Example:
+         - "use the legacy prompt too, not only the modern one"
+         - "no, not that file"
+        -->
+    </user_messages>
+
     <key_knowledge>
         <!-- Crucial facts and technical discoveries. -->
         <!-- Example:
@@ -943,6 +991,16 @@ The structure MUST be as follows:
          - The database uses CamelCase for column names.
         -->
     </key_knowledge>
+
+    <errors_and_fixes>
+        <!-- Errors hit and how they were resolved. -->
+        <!-- One entry per error: what failed, the cause, the fix, and any user feedback that changed the approach. -->
+        <!-- Mark an error that is still unresolved as OPEN. -->
+        <!-- Example:
+         - "ModelDialog.test.tsx": 2 failures, expected 411 to be less than 411. Cause: inherited from upstream. Fix: none, tracked separately.
+         - Build failed: missing "packages/core/src/generated/". Cause: fresh worktree. Fix: copied the directory in.
+        -->
+    </errors_and_fixes>
 
     <artifact_trail>
         <!-- Evolution of critical files and symbols. What was changed and WHY. Use this to track all significant code modifications and design decisions. -->
@@ -967,6 +1025,7 @@ The structure MUST be as follows:
 
     <task_state>
         <!-- The current plan and the IMMEDIATE next step. -->
+        <!-- List open questions separately. A question is open only if the history contains no answer to it. -->
         <!-- Example:
          1. [DONE] Map existing API endpoints.
          2. [IN PROGRESS] Implement OAuth2 flow. <-- CURRENT FOCUS

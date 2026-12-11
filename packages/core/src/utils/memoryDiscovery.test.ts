@@ -18,6 +18,7 @@ import {
   readGeminiMdFiles,
 } from './memoryDiscovery.js';
 import {
+  resetGeminiMdFilename,
   setGeminiMdFilename,
   DEFAULT_CONTEXT_FILENAME,
   PROJECT_MEMORY_INDEX_FILENAME,
@@ -87,7 +88,7 @@ describe('memoryDiscovery', () => {
   afterEach(async () => {
     vi.unstubAllEnvs();
     // Some tests set this to a different value.
-    setGeminiMdFilename(DEFAULT_CONTEXT_FILENAME);
+    resetGeminiMdFilename();
     // Clean up the temporary directory to prevent resource leaks.
     // Use maxRetries option for robust cleanup without race conditions
     await fsPromises.rm(testRootDir, {
@@ -293,6 +294,41 @@ describe('memoryDiscovery', () => {
 
       expect(result).toHaveLength(1);
       expect(result[0]).toBe(repoFile);
+    });
+
+    it('should load both context filenames from one directory, fork-native first', async () => {
+      const repoDir = await createEmptyDir(path.join(testRootDir, 'repo'));
+      await createEmptyDir(path.join(repoDir, '.git'));
+
+      const forkFile = await createTestFile(
+        path.join(repoDir, DEFAULT_CONTEXT_FILENAME),
+        'Fork content',
+      );
+      const legacyFile = await createTestFile(
+        path.join(repoDir, 'GEMINI.md'),
+        'Legacy content',
+      );
+
+      const result = await getEnvironmentMemoryPaths([repoDir]);
+
+      expect(result).toEqual([forkFile, legacyFile]);
+    });
+
+    it('should concatenate both context files when both exist', async () => {
+      const forkFile = await createTestFile(
+        path.join(testRootDir, DEFAULT_CONTEXT_FILENAME),
+        'Fork content',
+      );
+      const legacyFile = await createTestFile(
+        path.join(testRootDir, 'GEMINI.md'),
+        'Legacy content',
+      );
+
+      const loaded = await readGeminiMdFiles([forkFile, legacyFile]);
+
+      expect(loaded).toHaveLength(2);
+      expect(loaded[0].content).toContain('Fork content');
+      expect(loaded[1].content).toContain('Legacy content');
     });
 
     it('should preserve case-distinct files before identity deduplication', async () => {

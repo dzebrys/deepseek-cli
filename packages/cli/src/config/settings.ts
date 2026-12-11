@@ -15,6 +15,8 @@ import {
   GEMINI_DIR,
   getErrorMessage,
   getFsErrorMessage,
+  migrateProjectConfigDir,
+  readEnv,
   Storage,
   coreEvents,
   homedir,
@@ -122,25 +124,16 @@ export function sanitizeEnvVar(value: string): string {
 }
 
 export function getSystemSettingsPath(): string {
-  if (process.env['GEMINI_CLI_SYSTEM_SETTINGS_PATH']) {
-    return process.env['GEMINI_CLI_SYSTEM_SETTINGS_PATH'];
-  }
-  if (platform() === 'darwin') {
-    return '/Library/Application Support/GeminiCli/settings.json';
-  } else if (platform() === 'win32') {
-    return 'C:\\ProgramData\\gemini-cli\\settings.json';
-  } else {
-    return '/etc/gemini-cli/settings.json';
-  }
+  return (
+    readEnv('systemSettings') ??
+    path.join(Storage.getSystemConfigDir(), 'settings.json')
+  );
 }
 
 export function getSystemDefaultsPath(): string {
-  if (process.env['GEMINI_CLI_SYSTEM_DEFAULTS_PATH']) {
-    return process.env['GEMINI_CLI_SYSTEM_DEFAULTS_PATH'];
-  }
-  return path.join(
-    path.dirname(getSystemSettingsPath()),
-    'system-defaults.json',
+  return (
+    readEnv('systemDefaults') ??
+    path.join(path.dirname(getSystemSettingsPath()), 'system-defaults.json')
   );
 }
 
@@ -1763,6 +1756,11 @@ function _doLoadSettings(workspaceDir: string): LoadedSettings {
   const settingsErrors: SettingsError[] = [];
   const systemSettingsPath = getSystemSettingsPath();
   const systemDefaultsPath = getSystemDefaultsPath();
+
+  // Copy a legacy `<project>/.gemini` into `<project>/.deepseek` before any
+  // project settings are read. The call does nothing unless the user opts in
+  // with DEEPSEEK_CLI_MIGRATE_PROJECT_CONFIG.
+  migrateProjectConfigDir(workspaceDir);
 
   const storage = new Storage(workspaceDir);
   const workspaceSettingsPath = storage.getWorkspaceSettingsPath();

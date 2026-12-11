@@ -1,16 +1,16 @@
 {
   "name": "@google/gemini-cli",
-  "version": "0.75.0-nightly.20261208.g47337ee16",
-  "description": "Gemini CLI",
+  "version": "1.4.0",
+  "description": "DeepSeek CLI App — unofficial adaptation of DeepSeek CLI by sluisr",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/google-gemini/gemini-cli.git"
+    "url": "git+https://github.com/sluisr/deepseek-cli.git"
   },
   "type": "module",
   "main": "dist/index.js",
   "bin": {
-    "gemini": "dist/index.js"
+    "deepseek": "dist/index.js"
   },
   "scripts": {
     "build": "node ../../scripts/build_package.js",
@@ -58,7 +58,7 @@
     "open": "10.1.2",
     "prompts": "2.4.2",
     "proper-lockfile": "4.1.2",
-    "react": "19.2.4",
+    "react": "19.2.8",
     "shell-quote": "1.12.0",
     "simple-git": "4.0.2",
     "string-width": "8.1.0",

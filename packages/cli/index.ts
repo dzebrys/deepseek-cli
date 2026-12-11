@@ -25,12 +25,20 @@ import {
 async function getMemoryNodeArgs(): Promise<string[]> {
   let autoConfigureMemory = true;
   try {
-    const { readFileSync } = await import('node:fs');
+    const { existsSync, readFileSync } = await import('node:fs');
     const { join } = await import('node:path');
-    // Respect GEMINI_CLI_HOME environment variable, falling back to os.homedir()
-    const baseDir =
-      process.env['GEMINI_CLI_HOME'] || join(os.homedir(), '.gemini');
-    const settingsPath = join(baseDir, 'settings.json');
+    // This file stays free of heavy imports. The child process performs the
+    // config dir migration, so the first run after the move still finds its
+    // settings in the legacy directory. Read only, never write the old path.
+    const homeDir =
+      process.env['DEEPSEEK_CLI_HOME'] ||
+      process.env['GEMINI_CLI_HOME'] ||
+      os.homedir();
+    const newSettingsPath = join(homeDir, '.deepseek', 'settings.json');
+    const legacySettingsPath = join(homeDir, '.gemini', 'settings.json');
+    const settingsPath = existsSync(newSettingsPath)
+      ? newSettingsPath
+      : legacySettingsPath;
     const rawSettings = readFileSync(settingsPath, 'utf8');
     const settings = JSON.parse(rawSettings);
     if (settings?.advanced?.autoConfigureMemory === false) {
@@ -57,7 +65,10 @@ async function getMemoryNodeArgs(): Promise<string[]> {
 }
 
 async function run() {
-  if (!process.env['GEMINI_CLI_NO_RELAUNCH'] && !process.env['SANDBOX']) {
+  const noRelaunch =
+    process.env['DEEPSEEK_CLI_NO_RELAUNCH'] ||
+    process.env['GEMINI_CLI_NO_RELAUNCH'];
+  if (!noRelaunch && !process.env['SANDBOX']) {
     // --- Lightweight Parent Process / Daemon ---
     // We avoid importing heavy dependencies here to save ~1.5s of startup time.
 

@@ -8,6 +8,7 @@ import {
   AuthType,
   getErrorMessage,
   loadApiKey,
+  loadDeepSeekApiKey,
   validateVertexLocation,
 } from '@google/gemini-cli-core';
 import { loadEnvironment, loadSettings } from './settings.js';
@@ -61,6 +62,17 @@ export async function validateAuthMethod(
         'When using Vertex AI, you must specify either:\n' +
         '• GOOGLE_CLOUD_PROJECT and GOOGLE_CLOUD_LOCATION environment variables.\n' +
         '• GOOGLE_API_KEY environment variable (if using express mode).\n' +
+        'Update your environment and try again (no reload needed if using .env)!'
+      );
+    }
+    return null;
+  }
+
+  if (authMethod === AuthType.USE_DEEPSEEK) {
+    const key = process.env['DEEPSEEK_API_KEY'] || (await loadDeepSeekApiKey());
+    if (!key) {
+      return (
+        'When using DeepSeek API, you must specify the DEEPSEEK_API_KEY environment variable.\n' +
         'Update your environment and try again (no reload needed if using .env)!'
       );
     }

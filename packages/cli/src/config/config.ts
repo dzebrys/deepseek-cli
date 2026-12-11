@@ -18,7 +18,7 @@ import { modelsCommand } from '../commands/models.js';
 import {
   setGeminiMdFilename as setServerGeminiMdFilename,
   resetGeminiMdFilename,
-  DEFAULT_CONTEXT_FILENAME,
+  DEFAULT_CONTEXT_FILENAMES,
   ApprovalMode,
   DEFAULT_GEMINI_EMBEDDING_MODEL,
   DEFAULT_FILE_FILTERING_OPTIONS,
@@ -32,6 +32,7 @@ import {
   getVersion,
   coreEvents,
   GEMINI_MODEL_ALIAS_AUTO,
+  DEEPSEEK_CHAT_MODEL,
   getAdminErrorMessage,
   isHeadlessMode,
   Config,
@@ -704,7 +705,7 @@ export async function loadCliConfig(
     setServerGeminiMdFilename(settings.context.fileName);
   } else {
     // Reset to default if not provided in settings.
-    resetGeminiMdFilename(DEFAULT_CONTEXT_FILENAME);
+    resetGeminiMdFilename(DEFAULT_CONTEXT_FILENAMES);
   }
 
   const fileService = new FileDiscoveryService(cwd);
@@ -919,7 +920,7 @@ export async function loadCliConfig(
     interactive,
   );
 
-  const defaultModel = GEMINI_MODEL_ALIAS_AUTO;
+  const defaultModel = DEEPSEEK_CHAT_MODEL;
   const rawModel =
     argv.model || process.env['GEMINI_MODEL'] || settings.model?.name;
 

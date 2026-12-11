@@ -987,6 +987,21 @@ export class LocalAgentExecutor<TOutput extends z.ZodTypeAny> {
         // We only truncated content because summarization previously failed.
         // We want to keep avoiding expensive summarization calls.
       }
+    } else if (
+      info.compressionStatus ===
+      CompressionStatus.COMPRESSION_FAILED_INSUFFICIENT_REDUCTION
+    ) {
+      if (newHistory) {
+        // The history shrank but still exceeds the model window. Adopt the
+        // smaller history, and keep avoiding summarization calls because they
+        // cannot free any more space.
+        const turns = newHistory.map((c) => ({
+          id: randomUUID(),
+          content: c,
+        }));
+        chat.setHistory(turns);
+      }
+      this.hasFailedCompressionAttempt = true;
     }
   }
 

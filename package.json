@@ -1,6 +1,6 @@
 {
-  "name": "@google/gemini-cli",
-  "version": "0.75.0-nightly.20261208.g47337ee16",
+  "name": "@dzebrys/deepseek-cli",
+  "version": "1.4.0",
   "engines": {
     "node": ">=20.0.0"
   },
@@ -8,10 +8,31 @@
   "workspaces": [
     "packages/*"
   ],
-  "private": "true",
+  "description": "DeepSeek CLI — Open-source autonomous AI coding agent in your terminal powered by DeepSeek API",
+  "keywords": [
+    "deepseek",
+    "deepseek-cli",
+    "ai",
+    "cli",
+    "coding-assistant",
+    "autonomous-agent",
+    "developer-tools",
+    "reasoning",
+    "mcp",
+    "terminal",
+    "copilot",
+    "cursor-alternative",
+    "sluisr"
+  ],
+  "author": "sluisr <contact@sluisr.com> (https://sluisr.com/)",
+  "homepage": "https://github.com/sluisr/deepseek-cli#readme",
+  "bugs": {
+    "url": "https://github.com/sluisr/deepseek-cli/issues"
+  },
+  "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/google-gemini/gemini-cli.git"
+    "url": "git+https://github.com/sluisr/deepseek-cli.git"
   },
   "config": {
     "sandboxImageUri": "us-docker.pkg.dev/gemini-code-dev/gemini-cli/sandbox:0.75.0-nightly.20261208.g47337ee16"
@@ -133,7 +154,7 @@
     }
   },
   "bin": {
-    "gemini": "bundle/gemini.js"
+    "deepseek": "bundle/deepseek.js"
   },
   "files": [
     "bundle/",

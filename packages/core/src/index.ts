@@ -67,12 +67,19 @@ export * from './code_assist/telemetry.js';
 export * from './code_assist/admin/admin_controls.js';
 export * from './code_assist/admin/mcpUtils.js';
 export * from './core/apiKeyCredentialStorage.js';
+export * from './core/deepseekApiKeyStorage.js';
 
 // Export utilities
 export * from './utils/fetch.js';
 export { homedir, tmpdir } from './utils/paths.js';
 export * from './utils/paths.js';
 export { processImports } from './utils/memoryImportProcessor.js';
+export { ENV_VARS, readEnv } from './utils/envVars.js';
+export {
+  isProjectConfigMigrationEnabled,
+  migrateGlobalConfigDir,
+  migrateProjectConfigDir,
+} from './utils/configDirMigration.js';
 export * from './utils/checks.js';
 export * from './utils/headless.js';
 export * from './utils/schemaValidator.js';
@@ -131,6 +138,11 @@ export * from './utils/checkpointUtils.js';
 export * from './utils/secure-browser-launcher.js';
 export * from './utils/apiConversionUtils.js';
 export * from './utils/channel.js';
+export {
+  setSudoPassword,
+  getSudoPassword,
+  clearSudoPassword,
+} from './utils/askpass.js';
 export * from './utils/constants.js';
 export * from './utils/sessionUtils.js';
 export * from './utils/cache.js';

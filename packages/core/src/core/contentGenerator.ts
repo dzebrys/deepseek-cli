@@ -20,6 +20,8 @@ import { createCodeAssistContentGenerator } from '../code_assist/codeAssist.js';
 import { isCloudShell } from '../ide/detect-ide.js';
 import type { Config } from '../config/config.js';
 import { loadApiKey } from './apiKeyCredentialStorage.js';
+import { loadDeepSeekApiKey } from './deepseekApiKeyStorage.js';
+import { DeepSeekContentGenerator } from './deepseekContentGenerator.js';
 
 import type { UserTierId, GeminiUserTier } from '../code_assist/types.js';
 import { LoggingContentGenerator } from './loggingContentGenerator.js';
@@ -31,7 +33,10 @@ import { RecordingContentGenerator } from './recordingContentGenerator.js';
 import { getVersion, resolveModel } from '../../index.js';
 import type { LlmRole } from '../telemetry/llmRole.js';
 import { ModelMappingContentGenerator } from './modelMappingContentGenerator.js';
-import { getBackendModelMappings } from '../config/models.js';
+import {
+  DEEPSEEK_CHAT_MODEL,
+  getBackendModelMappings,
+} from '../config/models.js';
 
 /**
  * Interface abstracting the core functionalities for generating content and counting tokens.
@@ -67,6 +72,7 @@ export enum AuthType {
   LEGACY_CLOUD_SHELL = 'cloud-shell',
   COMPUTE_ADC = 'compute-default-credentials',
   GATEWAY = 'gateway',
+  USE_DEEPSEEK = 'deepseek-api-key',
 }
 
 /**
@@ -78,6 +84,9 @@ export enum AuthType {
  * 3. GEMINI_API_KEY -> USE_GEMINI
  */
 export function getAuthTypeFromEnv(): AuthType | undefined {
+  if (process.env['DEEPSEEK_API_KEY']) {
+    return AuthType.USE_DEEPSEEK;
+  }
   if (process.env['GOOGLE_GENAI_USE_GCA'] === 'true') {
     return AuthType.LOGIN_WITH_GOOGLE;
   }
@@ -207,6 +216,18 @@ export async function createContentGeneratorConfig(
     return contentGeneratorConfig;
   }
 
+  if (authType === AuthType.USE_DEEPSEEK) {
+    const deepseekKey =
+      apiKey ||
+      getEnv('DEEPSEEK_API_KEY') ||
+      (await loadDeepSeekApiKey()) ||
+      undefined;
+    if (deepseekKey) {
+      contentGeneratorConfig.apiKey = deepseekKey;
+      return contentGeneratorConfig;
+    }
+  }
+
   if (
     authType === AuthType.USE_VERTEX_AI &&
     (googleApiKey || (googleCloudProject && googleCloudLocation))
@@ -247,7 +268,7 @@ export async function createContentGenerator(
       return new LoggingContentGenerator(fakeGenerator, gcConfig);
     }
     const version = await getVersion();
-    const model = resolveModel(
+    const resolvedModel = resolveModel(
       gcConfig.getModel(),
       config.authType === AuthType.USE_GEMINI ||
         config.authType === AuthType.USE_VERTEX_AI ||
@@ -257,6 +278,11 @@ export async function createContentGenerator(
       gcConfig,
       gcConfig.hasGemini35FlashGAAccess?.() ?? false,
     );
+    const model =
+      config.authType === AuthType.USE_DEEPSEEK &&
+      !resolvedModel.startsWith('deepseek-')
+        ? DEEPSEEK_CHAT_MODEL
+        : resolvedModel;
     const customHeadersEnv =
       process.env['GEMINI_CLI_CUSTOM_HEADERS'] || undefined;
     const clientName = gcConfig.getClientName();
@@ -309,6 +335,19 @@ export async function createContentGenerator(
       config.apiKey
     ) {
       baseHeaders['Authorization'] = `Bearer ${config.apiKey}`;
+    }
+
+    if (config.authType === AuthType.USE_DEEPSEEK) {
+      const baseUrl =
+        config.baseUrl ||
+        process.env['DEEPSEEK_BASE_URL'] ||
+        'https://api.deepseek.com';
+      const deepseekGen = new DeepSeekContentGenerator(
+        config.apiKey || '',
+        baseUrl,
+        gcConfig,
+      );
+      return new LoggingContentGenerator(deepseekGen, gcConfig);
     }
     if (
       config.authType === AuthType.LOGIN_WITH_GOOGLE ||

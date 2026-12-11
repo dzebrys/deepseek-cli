@@ -50,6 +50,8 @@ export function CompressionMessage({
         return 'Chat history compression failed: the model returned an empty summary.';
       case CompressionStatus.NOOP:
         return 'Nothing to compress.';
+      case CompressionStatus.COMPRESSION_FAILED_INSUFFICIENT_REDUCTION:
+        return `Chat history compressed from ${originalTokens} to ${newTokens} tokens, but the context still exceeds the model's window. Start a new session or reduce project context files.`;
       default:
         return '';
     }

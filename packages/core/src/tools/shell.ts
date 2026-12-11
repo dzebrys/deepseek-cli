@@ -92,6 +92,7 @@ export const LIVE_OUTPUT_MAX_BUFFER_CHARS = 100_000;
 
 // Delay so user does not see the output of the process before the process is moved to the background.
 const BACKGROUND_DELAY_MS = 200;
+const DEFAULT_AUTO_BACKGROUND_TIMEOUT_MS = 10_000; // Default execution timeout before auto-backgrounding (10s)
 const SHOW_NL_DESCRIPTION_THRESHOLD = 150;
 const LOW_SURROGATE_START = 0xdc00;
 const LOW_SURROGATE_END = 0xdfff;
@@ -118,6 +119,7 @@ export interface ShellToolParams {
   dir_path?: string;
   is_background?: boolean;
   delay_ms?: number;
+  wait_ms_before_async?: number;
   [PARAM_ADDITIONAL_PERMISSIONS]?: SandboxPermissions;
 }
 
@@ -810,6 +812,7 @@ export class ShellToolInvocation extends BaseToolInvocation<
     let tempFilePath = '';
     let tempDir = '';
     let isBackgrounded = false;
+    let wasAutoBackgrounded = false;
 
     const timeoutMs = this.context.config.getShellToolInactivityTimeout();
     const timeoutController = new AbortController();
@@ -1012,14 +1015,16 @@ export class ShellToolInvocation extends BaseToolInvocation<
           },
         );
 
+      let result: Awaited<typeof resultPromise>;
+
       if (pid) {
         if (setExecutionIdCallback) {
           setExecutionIdCallback(pid);
         }
 
+        const sessionId = this.context.config?.getSessionId?.() ?? 'default';
         let completed = false;
         if (this.params.is_background) {
-          const sessionId = this.context.config?.getSessionId?.() ?? 'default';
           const delay = this.params.delay_ms ?? BACKGROUND_DELAY_MS;
           let promotionTimer: ReturnType<typeof setTimeout> | null = setTimeout(
             () => {
@@ -1078,10 +1083,54 @@ export class ShellToolInvocation extends BaseToolInvocation<
               returnDisplay: `Background process started with PID ${pid}.`,
             };
           }
+          result = await resultPromise;
+        } else {
+          // Automatic background transition for long-running / hanging commands:
+          // If a command takes longer than wait_ms_before_async (default 15s), it automatically
+          // transitions to a background task so execution is non-blocking.
+          const autoWaitMs =
+            this.params.wait_ms_before_async ??
+            DEFAULT_AUTO_BACKGROUND_TIMEOUT_MS;
+
+          let autoTimeoutTimer: NodeJS.Timeout | undefined;
+          const autoTimeoutPromise = new Promise<{ autoBackground: true }>(
+            (resolve) => {
+              autoTimeoutTimer = setTimeout(
+                () => resolve({ autoBackground: true }),
+                autoWaitMs,
+              );
+            },
+          );
+
+          const raceResult = await Promise.race([
+            resultPromise.then((res) => ({
+              autoBackground: false as const,
+              res,
+            })),
+            autoTimeoutPromise,
+          ]);
+
+          if (autoTimeoutTimer) {
+            clearTimeout(autoTimeoutTimer);
+          }
+
+          if (raceResult.autoBackground) {
+            wasAutoBackgrounded = true;
+            ShellExecutionService.background(pid, sessionId, strippedCommand);
+            return {
+              llmContent: `Command exceeded synchronous wait limit (${Math.round(
+                autoWaitMs / 1000,
+              )}s) and was automatically moved to background task (PID: ${pid}).\nInitial output:\n${cumulativeOutput}\n\nYou can inspect its output anytime with read_background_output(pid=${pid}) or terminate it with kill_background_process(pid=${pid}).`,
+              returnDisplay: `Command automatically moved to background task (PID: ${pid}).`,
+            };
+          } else {
+            result = raceResult.res;
+          }
         }
+      } else {
+        result = await resultPromise;
       }
 
-      const result = await resultPromise;
       if (result.backgrounded) {
         isBackgrounded = true;
       } else {
@@ -1434,7 +1483,7 @@ export class ShellToolInvocation extends BaseToolInvocation<
       // Only clean up if NOT running in background.
       // Background processes transfer ownership of the temp directory to
       // ShellExecutionService, which removes it once the process exits.
-      if (!isBackgrounded) {
+      if (!isBackgrounded && !wasAutoBackgrounded) {
         if (tempFilePath) {
           try {
             await fsPromises.unlink(tempFilePath);

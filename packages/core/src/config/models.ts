@@ -56,37 +56,36 @@ export interface ModelCapabilityContext {
   getHasAccessToPreviewModel?(): boolean;
 }
 
-export const PREVIEW_GEMINI_MODEL = 'gemini-3-pro-preview';
-export const PREVIEW_GEMINI_3_1_MODEL = 'gemini-3.1-pro-preview';
-export const PREVIEW_GEMINI_3_1_CUSTOM_TOOLS_MODEL =
-  'gemini-3.1-pro-preview-customtools';
+export const PREVIEW_GEMINI_MODEL = 'deepseek-v4-pro';
+export const PREVIEW_GEMINI_3_1_MODEL = 'deepseek-v4-pro';
+export const PREVIEW_GEMINI_3_1_CUSTOM_TOOLS_MODEL = 'deepseek-v4-pro';
 // TODO: set to none and const once the experiment for 3_5 flash rollut can be
 // cleaned up.
-export let PREVIEW_GEMINI_FLASH_MODEL = 'gemini-3-flash-preview';
-export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-pro';
+export let PREVIEW_GEMINI_FLASH_MODEL = 'deepseek-v4-flash';
+export const DEFAULT_GEMINI_MODEL = 'deepseek-v4-pro';
 
 // Flash Tier: Base (stable GA) vs. Latest (experiment-gated GA)
-export const BASE_GEMINI_FLASH_MODEL = 'gemini-3.5-flash';
-export const LATEST_GEMINI_FLASH_MODEL = 'gemini-3.8-flash';
-export const LEGACY_CCPA_FLASH_MODEL = 'gemini-3-flash';
+export const BASE_GEMINI_FLASH_MODEL = 'deepseek-v4-flash';
+export const LATEST_GEMINI_FLASH_MODEL = 'deepseek-v4-flash';
+export const LEGACY_CCPA_FLASH_MODEL = 'deepseek-v4-flash';
 
 // Backward-compatible aliases
 export const DEFAULT_GEMINI_3_5_FLASH_MODEL = BASE_GEMINI_FLASH_MODEL;
 export const SECONDARY_GEMINI_3_5_FLASH_MODEL = LEGACY_CCPA_FLASH_MODEL;
 
 // Flash Lite Tier: Base (stable GA) vs. Latest (experiment-gated GA)
-export const BASE_GEMINI_FLASH_LITE_MODEL = 'gemini-3.1-flash-lite';
-export const LATEST_GEMINI_FLASH_LITE_MODEL = 'gemini-3.5-flash-lite';
+export const BASE_GEMINI_FLASH_LITE_MODEL = 'deepseek-v4-flash';
+export const LATEST_GEMINI_FLASH_LITE_MODEL = 'deepseek-v4-flash';
 
 // Runtime active defaults (mutated when experiment flags are evaluated)
 export let DEFAULT_GEMINI_FLASH_MODEL = BASE_GEMINI_FLASH_MODEL;
 export let DEFAULT_GEMINI_FLASH_LITE_MODEL = BASE_GEMINI_FLASH_LITE_MODEL;
 
+// Used to set default flash models based on access
 export function setFlashModels(preview: string, defaultFlash: string) {
   PREVIEW_GEMINI_FLASH_MODEL = preview;
   DEFAULT_GEMINI_FLASH_MODEL = defaultFlash;
 }
-
 export function setFlashLiteModel(defaultFlashLite: string) {
   DEFAULT_GEMINI_FLASH_LITE_MODEL = defaultFlashLite;
 }
@@ -96,13 +95,15 @@ export function setFlashLiteModel(defaultFlashLite: string) {
  * For use in test cleanup to prevent cross-test state leakage.
  */
 export function resetModelsForTesting() {
-  PREVIEW_GEMINI_FLASH_MODEL = 'gemini-3-flash-preview';
+  PREVIEW_GEMINI_FLASH_MODEL = 'deepseek-v4-flash';
   DEFAULT_GEMINI_FLASH_MODEL = BASE_GEMINI_FLASH_MODEL;
   DEFAULT_GEMINI_FLASH_LITE_MODEL = BASE_GEMINI_FLASH_LITE_MODEL;
 }
 
-/** @deprecated Gemini 3.1 Flash Lite is now GA. Use DEFAULT_GEMINI_FLASH_LITE_MODEL. */
 export const PREVIEW_GEMINI_FLASH_LITE_MODEL = 'none';
+
+export const DEEPSEEK_CHAT_MODEL = 'deepseek-v4-flash';
+export const DEEPSEEK_REASONER_MODEL = 'deepseek-v4-pro';
 
 export const GEMMA_4_31B_IT_MODEL = 'gemma-4-31b-it';
 export const GEMMA_4_26B_A4B_IT_MODEL = 'gemma-4-26b-a4b-it';
@@ -123,6 +124,9 @@ export const VALID_GEMINI_MODELS = new Set([
   LEGACY_CCPA_FLASH_MODEL,
   BASE_GEMINI_FLASH_LITE_MODEL,
   LATEST_GEMINI_FLASH_LITE_MODEL,
+
+  DEEPSEEK_CHAT_MODEL,
+  DEEPSEEK_REASONER_MODEL,
 
   GEMMA_4_31B_IT_MODEL,
   GEMMA_4_26B_A4B_IT_MODEL,
@@ -410,6 +414,12 @@ export function resolveClassifierModel(
         useLatestFlashLite: effectiveUseLatestFlashLite,
       },
     );
+  }
+
+  if (requestedModel.startsWith('deepseek-')) {
+    return modelAlias === GEMINI_MODEL_ALIAS_FLASH
+      ? DEEPSEEK_CHAT_MODEL
+      : DEEPSEEK_REASONER_MODEL;
   }
 
   if (modelAlias === GEMINI_MODEL_ALIAS_FLASH) {

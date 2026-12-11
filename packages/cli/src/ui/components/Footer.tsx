@@ -15,6 +15,9 @@ import {
   checkExhaustive,
   AuthType,
   UserAccountManager,
+  DEEPSEEK_CHAT_MODEL,
+  DEEPSEEK_REASONER_MODEL,
+  ShellExecutionService,
 } from '@google/gemini-cli-core';
 import { ConsoleSummaryDisplay } from './ConsoleSummaryDisplay.js';
 import process from 'node:process';
@@ -224,6 +227,26 @@ export const Footer: React.FC = () => {
 
   const quotaStats = quotaState.stats;
 
+  const [activeTasksCount, setActiveTasksCount] = useState(0);
+
+  useEffect(() => {
+    const checkTasks = () => {
+      try {
+        const sessionId = config.getSessionId();
+        const processes =
+          ShellExecutionService.listBackgroundProcesses(sessionId);
+        const active = processes.filter((p) => p.status === 'running').length;
+        setActiveTasksCount(active);
+      } catch {
+        setActiveTasksCount(0);
+      }
+    };
+
+    checkTasks();
+    const interval = setInterval(checkTasks, 1500);
+    return () => clearInterval(interval);
+  }, [config]);
+
   const isFullErrorVerbosity = settings.merged.ui.errorVerbosity === 'full';
   const showErrorSummary =
     !showErrorDetails &&
@@ -323,13 +346,84 @@ export const Footer: React.FC = () => {
         break;
       }
       case 'model-name': {
+        const isDeepSeekFlash = model === DEEPSEEK_CHAT_MODEL;
+        const isDeepSeekPro = model === DEEPSEEK_REASONER_MODEL;
+        const temperature = config.getTemperature?.();
+        const reasoningEffort = config.getReasoningEffort?.();
+        const proReasoningEffort =
+          (config as any)?.getProReasoningEffort?.() ?? 'high';
         const str = getDisplayString(model);
-        addCol(
-          id,
-          header,
-          () => <Text color={itemColor}>{str}</Text>,
-          str.length,
-        );
+        // For V4-Flash: show t: · r: to the LEFT of the model name with dynamic thermal colors
+        if (isDeepSeekFlash && temperature !== undefined && reasoningEffort) {
+          const tempStr = temperature.toFixed(1);
+          const fullStr = `t:${tempStr} · r:${reasoningEffort} · ${str}`;
+          const tempColor =
+            temperature <= 0.2
+              ? '#4fc3f7'
+              : temperature <= 0.5
+                ? '#69f0ae'
+                : temperature <= 1.0
+                  ? '#ffd54f'
+                  : temperature <= 1.5
+                    ? '#ff9800'
+                    : '#f44336';
+          addCol(
+            id,
+            header,
+            () => (
+              <Box>
+                <Text color={theme.text.secondary}>{'t:'}</Text>
+                <Text color={tempColor}>{tempStr}</Text>
+                <Text color={theme.text.secondary}>{' · r:'}</Text>
+                <Text
+                  color={
+                    reasoningEffort === 'low'
+                      ? '#69f0ae'
+                      : reasoningEffort === 'medium'
+                        ? '#ff9800'
+                        : '#f44336'
+                  }
+                >
+                  {reasoningEffort}
+                </Text>
+                <Text color={theme.text.secondary}>{' · '}</Text>
+                <Text color={itemColor}>{str}</Text>
+              </Box>
+            ),
+            fullStr.length,
+          );
+        } else if (isDeepSeekPro && proReasoningEffort) {
+          // For V4-Pro: show r:<effort> with dynamic reasoning colors (low, medium, high, max)
+          const fullStr = `r:${proReasoningEffort} · ${str}`;
+          const proColor =
+            proReasoningEffort === 'low'
+              ? '#69f0ae'
+              : proReasoningEffort === 'medium'
+                ? '#ff9800'
+                : proReasoningEffort === 'high'
+                  ? '#f44336'
+                  : '#e040fb'; // max -> purple / magenta
+          addCol(
+            id,
+            header,
+            () => (
+              <Box>
+                <Text color={theme.text.secondary}>{'r:'}</Text>
+                <Text color={proColor}>{proReasoningEffort}</Text>
+                <Text color={theme.text.secondary}>{' · '}</Text>
+                <Text color={itemColor}>{str}</Text>
+              </Box>
+            ),
+            fullStr.length,
+          );
+        } else {
+          addCol(
+            id,
+            header,
+            () => <Text color={itemColor}>{str}</Text>,
+            str.length,
+          );
+        }
         break;
       }
       case 'context-used': {
@@ -454,6 +548,20 @@ export const Footer: React.FC = () => {
             header,
             () => <Text color={itemColor}>{formatted} tokens</Text>,
             formatted.length + 7,
+          );
+        }
+        break;
+      }
+      case 'tasks': {
+        if (activeTasksCount > 0) {
+          const str = `${activeTasksCount} running`;
+          addCol(
+            id,
+            header,
+            () => (
+              <Text color={theme.text.accent}>{activeTasksCount} running</Text>
+            ),
+            str.length,
           );
         }
         break;

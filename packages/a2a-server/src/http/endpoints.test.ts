@@ -596,7 +596,7 @@ describe('Agent Server Endpoints', () => {
       workspace = fs.mkdtempSync(
         path.join(os.tmpdir(), 'gemini-agent-workspace-'),
       );
-      const geminiDir = path.join(workspace, '.gemini');
+      const geminiDir = path.join(workspace, core.GEMINI_DIR);
       fs.mkdirSync(geminiDir);
       fs.writeFileSync(
         path.join(geminiDir, 'settings.json'),

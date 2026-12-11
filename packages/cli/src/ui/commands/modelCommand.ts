@@ -1,9 +1,8 @@
 /**
  * @license
- * Copyright 2025 Google LLC
+ * Copyright 2026 Google LLC
  * SPDX-License-Identifier: Apache-2.0
  */
-
 import {
   DEFAULT_GEMINI_MODEL_AUTO,
   DEFAULT_MODEL_CONFIGS,
@@ -15,6 +14,8 @@ import {
   PREVIEW_GEMINI_MODEL_AUTO,
   VALID_GEMINI_MODELS,
   logModelSlashCommand,
+  DEEPSEEK_CHAT_MODEL,
+  DEEPSEEK_REASONER_MODEL,
 } from '@google/gemini-cli-core';
 import {
   type CommandContext,
@@ -60,6 +61,17 @@ function getValidModelNames(context: CommandContext): Set<string> {
   return validModels;
 }
 
+function resolveModelShortcut(input: string): string {
+  const lower = input.toLowerCase().trim();
+  if (lower === 'pro' || lower === 'v4-pro' || lower === 'deepseek-pro') {
+    return DEEPSEEK_REASONER_MODEL;
+  }
+  if (lower === 'flash' || lower === 'v4-flash' || lower === 'deepseek-flash') {
+    return DEEPSEEK_CHAT_MODEL;
+  }
+  return input.trim();
+}
+
 const setModelCommand: SlashCommand = {
   name: 'set',
   description:
@@ -79,7 +91,7 @@ const setModelCommand: SlashCommand = {
       return;
     }
 
-    const modelName = nonFlagParts[0];
+    const modelName = resolveModelShortcut(nonFlagParts[0]);
     const validModels = getValidModelNames(context);
     if (!validModels.has(modelName)) {
       context.ui.addItem({
@@ -129,9 +141,14 @@ export const modelCommand: SlashCommand = {
   autoExecute: false,
   subCommands: [manageModelCommand, setModelCommand],
   action: async (context: CommandContext, args: string) => {
-    if (args.trim().length > 0) {
-      return setModelCommand.action?.(context, args);
+    const trimmed = args.trim();
+    if (!trimmed) {
+      return manageModelCommand.action!(context, args);
     }
-    return manageModelCommand.action?.(context, args);
+    // Direct shortcut support: `/model pro`, `/model flash`, `/model deepseek-v4-pro`
+    if (trimmed.startsWith('set ')) {
+      return setModelCommand.action!(context, trimmed.slice(4));
+    }
+    return setModelCommand.action!(context, trimmed);
   },
 };

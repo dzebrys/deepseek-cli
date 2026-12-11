@@ -17,8 +17,8 @@ describe('renderOperationalGuidelines - memory', () => {
   it('should distinguish shared GEMINI.md instructions from private MEMORY.md', () => {
     const result = renderOperationalGuidelines(baseOptions);
     expect(result).toContain('Instruction and Memory Files');
-    expect(result).toContain('GEMINI.md');
-    expect(result).toContain('./GEMINI.md');
+    expect(result).toContain('DEEPSEEK.md');
+    expect(result).toContain('./DEEPSEEK.md');
     expect(result).toContain('MEMORY.md');
     expect(result).toContain('sibling `*.md` file');
     expect(result).toContain('There is no `save_memory` tool');
@@ -83,5 +83,23 @@ describe('renderOperationalGuidelines - memory', () => {
     // Mutual-exclusion rule must explicitly cover all four tiers when the
     // global tier is surfaced.
     expect(result).toContain('across all four tiers');
+  });
+
+  it('names both context files when both load, in load order', () => {
+    const result = renderOperationalGuidelines({
+      ...baseOptions,
+      contextFilenames: ['DEEPSEEK.md', 'GEMINI.md'],
+    });
+    expect(result).toContain('`DEEPSEEK.md` or `GEMINI.md`');
+    expect(result).toContain('`./DEEPSEEK.md` or `./GEMINI.md`');
+  });
+
+  it('names a legacy-only workspace without mentioning DEEPSEEK.md', () => {
+    const result = renderOperationalGuidelines({
+      ...baseOptions,
+      contextFilenames: ['GEMINI.md'],
+    });
+    expect(result).toContain('`GEMINI.md`');
+    expect(result).not.toContain('DEEPSEEK.md');
   });
 });

@@ -23,6 +23,7 @@ import { getInitialChatHistory } from '../utils/environmentContext.js';
 const { TOOL_OUTPUTS_DIR } = fileUtils;
 import * as tokenCalculation from '../utils/tokenCalculation.js';
 import { tokenLimit } from '../core/tokenLimits.js';
+import { DEFAULT_GEMINI_MODEL } from '../config/models.js';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -112,39 +113,33 @@ describe('findCompressSplitPoint', () => {
 });
 
 describe('modelStringToModelConfigAlias', () => {
-  it('should return the default model for unexpected aliases', () => {
+  it('should return the default alias for names without a mapping', () => {
     expect(modelStringToModelConfigAlias('gemini-flash-flash')).toBe(
+      'chat-compression-default',
+    );
+    expect(modelStringToModelConfigAlias('gemini-3-pro-preview')).toBe(
       'chat-compression-default',
     );
   });
 
-  it('should handle valid names', () => {
-    expect(modelStringToModelConfigAlias('gemini-3-pro-preview')).toBe(
-      'chat-compression-3-pro',
+  it('should pass DeepSeek model names through unchanged', () => {
+    expect(modelStringToModelConfigAlias(DEFAULT_GEMINI_MODEL)).toBe(
+      DEFAULT_GEMINI_MODEL,
     );
-    expect(modelStringToModelConfigAlias('gemini-2.5-pro')).toBe(
-      'chat-compression-2.5-pro',
+    expect(modelStringToModelConfigAlias('deepseek-v4-flash')).toBe(
+      'deepseek-v4-flash',
     );
-    expect(modelStringToModelConfigAlias('gemini-2.5-flash')).toBe(
-      'chat-compression-2.5-flash',
-    );
+  });
+
+  it('should map the literal Gemini model names that still have a compression alias', () => {
+    // The fork points the Gemini model constants at DeepSeek model names, so
+    // the constant-driven cases in the switch never match a Gemini string.
+    // These literal names still do.
     expect(modelStringToModelConfigAlias('gemini-2.5-flash-lite')).toBe(
       'chat-compression-2.5-flash-lite',
     );
-    expect(modelStringToModelConfigAlias('gemini-3.5-flash')).toBe(
-      'chat-compression-3-flash',
-    );
-    expect(modelStringToModelConfigAlias('gemini-3.8-flash')).toBe(
-      'chat-compression-3-flash',
-    );
-    expect(modelStringToModelConfigAlias('gemini-3-flash')).toBe(
-      'chat-compression-3-flash',
-    );
-    expect(modelStringToModelConfigAlias('gemini-3.1-flash-lite')).toBe(
-      'chat-compression-3.1-flash-lite',
-    );
-    expect(modelStringToModelConfigAlias('gemini-3.5-flash-lite')).toBe(
-      'chat-compression-3.1-flash-lite',
+    expect(modelStringToModelConfigAlias('gemini-2.5-flash')).toBe(
+      'chat-compression-2.5-flash',
     );
   });
 });
@@ -281,7 +276,7 @@ describe('ChatCompressionService', () => {
     expect(result.newHistory).toBeNull();
   });
 
-  it('should compress if over token threshold with verification turn', async () => {
+  it('should compress if over token threshold', async () => {
     const history: Content[] = [
       { role: 'user', parts: [{ text: 'msg1' }] },
       { role: 'model', parts: [{ text: 'msg2' }] },
@@ -289,6 +284,8 @@ describe('ChatCompressionService', () => {
       { role: 'model', parts: [{ text: 'msg4' }] },
     ];
     vi.mocked(mockChat.getHistory).mockReturnValue(history);
+    // Pin the threshold: the fork default is 0.85, which 600k does not reach.
+    vi.mocked(mockConfig.getCompressionThreshold).mockResolvedValue(0.5);
     vi.mocked(mockChat.getLastPromptTokenCount).mockReturnValue(600000);
     // 600k > 500k (0.5 * 1M), so should compress.
 
@@ -303,31 +300,30 @@ describe('ChatCompressionService', () => {
 
     expect(result.info.compressionStatus).toBe(CompressionStatus.COMPRESSED);
     expect(result.newHistory).not.toBeNull();
-    // It should contain the final verified summary
-    expect(result.newHistory![0].parts![0].text).toBe('Verified Summary');
+    // Compression is single-pass: the summary is used directly.
+    expect(result.newHistory![0].parts![0].text).toBe('Initial Summary');
     expect(mockConfig.getBaseLlmClient().generateContent).toHaveBeenCalledTimes(
-      2,
+      1,
     );
   });
 
-  it('should fall back to initial summary if verification response is empty', async () => {
+  it('should use the summary from the single summarization pass', async () => {
     const history: Content[] = [
       { role: 'user', parts: [{ text: 'msg1' }] },
       { role: 'model', parts: [{ text: 'msg2' }] },
+      { role: 'user', parts: [{ text: 'msg3' }] },
+      { role: 'model', parts: [{ text: 'msg4' }] },
     ];
     vi.mocked(mockChat.getHistory).mockReturnValue(history);
+    // Pin the threshold: the fork default is 0.85, which 600k does not reach.
+    vi.mocked(mockConfig.getCompressionThreshold).mockResolvedValue(0.5);
     vi.mocked(mockChat.getLastPromptTokenCount).mockReturnValue(600000);
 
     // Completely override the LLM client for this test to avoid conflicting with beforeEach mocks
     const mockLlmClient = {
-      generateContent: vi
-        .fn()
-        .mockResolvedValueOnce({
-          candidates: [{ content: { parts: [{ text: 'Initial Summary' }] } }],
-        } as unknown as GenerateContentResponse)
-        .mockResolvedValueOnce({
-          candidates: [{ content: { parts: [{ text: '   ' }] } }],
-        } as unknown as GenerateContentResponse),
+      generateContent: vi.fn().mockResolvedValue({
+        candidates: [{ content: { parts: [{ text: 'Initial Summary' }] } }],
+      } as unknown as GenerateContentResponse),
     };
     vi.mocked(mockConfig.getBaseLlmClient).mockReturnValue(
       mockLlmClient as unknown as BaseLlmClient,
@@ -359,6 +355,8 @@ describe('ChatCompressionService', () => {
     vi.mocked(mockChat.getHistory).mockReturnValue(history);
     vi.mocked(mockChat.getLastPromptTokenCount).mockReturnValue(800);
     vi.mocked(tokenLimit).mockReturnValue(1000);
+    // 800 > 500 (0.5 * 1000), so compression must actually run.
+    vi.mocked(mockConfig.getCompressionThreshold).mockResolvedValue(0.5);
 
     await service.compress(
       mockChat,
@@ -377,6 +375,81 @@ describe('ChatCompressionService', () => {
     );
   });
 
+  describe('decision preservation', () => {
+    const decisionHistory: Content[] = [
+      {
+        role: 'user',
+        parts: [
+          { text: 'Migration: option 1 or 2? Auth: magic links or OAuth?' },
+        ],
+      },
+      { role: 'model', parts: [{ text: 'Two decisions block the work.' }] },
+      { role: 'user', parts: [{ text: 'B option 2' }] },
+      { role: 'model', parts: [{ text: 'Applying option 2.' }] },
+    ];
+
+    const compressWith = async (history: Content[]) => {
+      vi.mocked(mockChat.getHistory).mockReturnValue(history);
+      vi.mocked(mockChat.getLastPromptTokenCount).mockReturnValue(800);
+      vi.mocked(tokenLimit).mockReturnValue(1000);
+      vi.mocked(mockConfig.getCompressionThreshold).mockResolvedValue(0.5);
+
+      return service.compress(
+        mockChat,
+        mockPromptId,
+        false,
+        mockModel,
+        mockConfig,
+        false,
+      );
+    };
+
+    it.each(['gemini-2.5-pro', 'gemini-3-pro-preview'])(
+      'should require a verbatim <decisions> record for model %s',
+      async (model) => {
+        vi.mocked(mockConfig.getActiveModel).mockReturnValue(model);
+        await compressWith(decisionHistory);
+
+        const systemText = (
+          vi.mocked(mockConfig.getBaseLlmClient().generateContent).mock
+            .calls[0][0].systemInstruction as Part
+        ).text;
+        expect(systemText).toContain('<decisions>');
+        expect(systemText).toContain('A short user answer is not filler');
+        expect(systemText).toContain(
+          'A question is open only if the history contains no answer to it',
+        );
+      },
+    );
+
+    it('should let a recorded answer override an open question in the previous snapshot', async () => {
+      await compressWith([
+        {
+          role: 'user',
+          parts: [
+            {
+              text: '<state_snapshot><task_state>11. [TODO] Migration strategy: Open - awaiting user decision.</task_state></state_snapshot>',
+            },
+          ],
+        },
+        ...decisionHistory,
+      ]);
+
+      const firstCall = vi.mocked(mockConfig.getBaseLlmClient().generateContent)
+        .mock.calls[0][0];
+      const lastContent = firstCall.contents?.[firstCall.contents.length - 1];
+      expect(lastContent?.parts?.[0].text).toContain('the answer wins');
+    });
+
+    it('should not present the compressed snapshot as a user message', async () => {
+      const result = await compressWith(decisionHistory);
+
+      const acknowledgement = result.newHistory![1];
+      expect(acknowledgement.role).toBe('model');
+      expect(acknowledgement.parts?.[0].text).toContain('not a user message');
+    });
+  });
+
   it('should include the approved plan path in the system instruction', async () => {
     const planPath = '/custom/plan/path.md';
     vi.mocked(mockConfig.getApprovedPlanPath).mockReturnValue(planPath);
@@ -389,6 +462,8 @@ describe('ChatCompressionService', () => {
       { role: 'model', parts: [{ text: 'msg2' }] },
     ];
     vi.mocked(mockChat.getHistory).mockReturnValue(history);
+    // Pin the threshold: the fork default is 0.85, which 600k does not reach.
+    vi.mocked(mockConfig.getCompressionThreshold).mockResolvedValue(0.5);
     vi.mocked(mockChat.getLastPromptTokenCount).mockReturnValue(600000);
 
     await service.compress(
@@ -416,6 +491,8 @@ describe('ChatCompressionService', () => {
       { role: 'model', parts: [{ text: 'msg2' }] },
     ];
     vi.mocked(mockChat.getHistory).mockReturnValue(history);
+    // Pin the threshold: the fork default is 0.85, which 600k does not reach.
+    vi.mocked(mockConfig.getCompressionThreshold).mockResolvedValue(0.5);
     vi.mocked(mockChat.getLastPromptTokenCount).mockReturnValue(600000);
 
     await service.compress(
@@ -504,6 +581,8 @@ describe('ChatCompressionService', () => {
     vi.mocked(mockChat.getHistory).mockReturnValue(history);
     vi.mocked(mockChat.getLastPromptTokenCount).mockReturnValue(800);
     vi.mocked(tokenLimit).mockReturnValue(1000);
+    // 800 > 500 (0.5 * 1000), so compression must actually run.
+    vi.mocked(mockConfig.getCompressionThreshold).mockResolvedValue(0.5);
 
     // Completely override the LLM client for this test
     const mockLlmClient = {
@@ -534,6 +613,159 @@ describe('ChatCompressionService', () => {
       CompressionStatus.COMPRESSION_FAILED_EMPTY_SUMMARY,
     );
     expect(result.newHistory).toBeNull();
+  });
+
+  describe('Budget-aware compression', () => {
+    const estimate = (history: readonly Content[]) =>
+      tokenCalculation.estimateTokenCountSync(
+        history.flatMap((c) => c.parts || []),
+      );
+
+    // 10 equal alternating messages: preserving 30% splits at index 8 (keeping
+    // the last 2 messages), preserving 10% compresses everything.
+    const tenMessageHistory: Content[] = Array.from(
+      { length: 10 },
+      (_, i): Content => ({
+        role: i % 2 === 0 ? 'user' : 'model',
+        parts: [{ text: `message number ${i}` }],
+      }),
+    );
+
+    const summaryTurn: Content = {
+      role: 'user',
+      parts: [{ text: 'Initial Summary' }],
+    };
+    const ackTurn: Content = {
+      role: 'model',
+      parts: [
+        {
+          text: 'Acknowledged. The message above is the compressed <state_snapshot>, not a user message. Continue the task from it.',
+        },
+      ],
+    };
+
+    it('should not retry when the first pass already fits the window', async () => {
+      vi.mocked(mockChat.getHistory).mockReturnValue(tenMessageHistory);
+      vi.mocked(mockChat.getLastPromptTokenCount).mockReturnValue(20_000);
+      vi.mocked(tokenLimit).mockReturnValue(128_000);
+      // Low enough that the mocked prompt still trips the auto threshold.
+      vi.mocked(mockConfig.getCompressionThreshold).mockResolvedValue(0.1);
+
+      const result = await service.compress(
+        mockChat,
+        mockPromptId,
+        false,
+        mockModel,
+        mockConfig,
+        false,
+      );
+
+      expect(result.info.compressionStatus).toBe(CompressionStatus.COMPRESSED);
+      expect(
+        mockConfig.getBaseLlmClient().generateContent,
+      ).toHaveBeenCalledTimes(1);
+    });
+
+    it('should retry with a more aggressive budget when the first pass still does not fit the window', async () => {
+      const firstPassSize = estimate([
+        summaryTurn,
+        ackTurn,
+        ...tenMessageHistory.slice(8),
+      ]);
+
+      // Reachable by compressing everything, but not by keeping the last 20%.
+      vi.mocked(tokenLimit).mockReturnValue(firstPassSize);
+      vi.mocked(mockChat.getHistory).mockReturnValue(tenMessageHistory);
+      vi.mocked(mockChat.getLastPromptTokenCount).mockReturnValue(
+        estimate(tenMessageHistory),
+      );
+      vi.mocked(mockConfig.getCompressionThreshold).mockResolvedValue(0.5);
+
+      const result = await service.compress(
+        mockChat,
+        mockPromptId,
+        false,
+        mockModel,
+        mockConfig,
+        false,
+      );
+
+      expect(result.info.compressionStatus).toBe(CompressionStatus.COMPRESSED);
+      expect(
+        mockConfig.getBaseLlmClient().generateContent,
+      ).toHaveBeenCalledTimes(2);
+      // The aggressive pass keeps only the summary pair.
+      expect(result.newHistory).toHaveLength(2);
+    });
+
+    it('should report insufficient reduction instead of success when the static context fills the window', async () => {
+      // Mirrors the reported session: 129,513 tokens against a 128k window,
+      // where the conversation history is only a small part of the prompt.
+      vi.mocked(mockChat.getHistory).mockReturnValue(tenMessageHistory);
+      vi.mocked(mockChat.getLastPromptTokenCount).mockReturnValue(129_513);
+      vi.mocked(tokenLimit).mockReturnValue(128_000);
+      vi.mocked(mockConfig.getCompressionThreshold).mockResolvedValue(0.85);
+
+      const result = await service.compress(
+        mockChat,
+        mockPromptId,
+        false,
+        mockModel,
+        mockConfig,
+        false,
+      );
+
+      expect(result.info.compressionStatus).toBe(
+        CompressionStatus.COMPRESSION_FAILED_INSUFFICIENT_REDUCTION,
+      );
+      // The smaller history is still returned so callers can adopt it.
+      expect(result.newHistory).not.toBeNull();
+    });
+
+    it('should trim the oldest preserved turns down to the post-compression budget', async () => {
+      // A large opening turn makes the split land at index 2, so four small
+      // turns are preserved and the budget must drop the oldest of them.
+      const history: Content[] = [
+        { role: 'user', parts: [{ text: 'x'.repeat(4000) }] },
+        { role: 'model', parts: [{ text: 'ack 1' }] },
+        { role: 'user', parts: [{ text: 'user 2' }] },
+        { role: 'model', parts: [{ text: 'model 3' }] },
+        { role: 'user', parts: [{ text: 'user 4' }] },
+        { role: 'model', parts: [{ text: 'model 5' }] },
+      ];
+      const untrimmedSize = estimate([
+        summaryTurn,
+        ackTurn,
+        ...history.slice(2),
+      ]);
+      const minimumSize = estimate([summaryTurn, ackTurn]);
+      // The budget (half the window) sits between "keep everything" and
+      // "keep nothing", so a partial trim has to happen.
+      const budget = Math.floor((untrimmedSize + minimumSize) / 2);
+      const limit = budget * 2;
+
+      vi.mocked(mockChat.getHistory).mockReturnValue(history);
+      vi.mocked(mockChat.getLastPromptTokenCount).mockReturnValue(
+        estimate(history),
+      );
+      vi.mocked(tokenLimit).mockReturnValue(limit);
+      vi.mocked(mockConfig.getCompressionThreshold).mockResolvedValue(0.5);
+
+      const result = await service.compress(
+        mockChat,
+        mockPromptId,
+        false,
+        mockModel,
+        mockConfig,
+        false,
+      );
+
+      expect(result.info.compressionStatus).toBe(CompressionStatus.COMPRESSED);
+      expect(result.newHistory!.length).toBeLessThan(
+        2 + history.slice(2).length,
+      );
+      expect(result.info.newTokenCount).toBeLessThanOrEqual(budget);
+    });
   });
 
   describe('Reverse Token Budget Truncation', () => {
