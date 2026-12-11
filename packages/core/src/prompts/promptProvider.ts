@@ -232,6 +232,7 @@ export class PromptProvider {
               getProjectMemoryIndexFilePath(context.config.storage),
             ),
             globalMemoryPath: normalizePromptPath(getGlobalMemoryFilePath()),
+            contextFilenames: getAllGeminiMdFilenames(),
           }),
         ),
         sandbox: this.withSection('sandbox', () => ({

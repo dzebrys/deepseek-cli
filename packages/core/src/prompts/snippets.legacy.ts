@@ -26,6 +26,8 @@ import {
   WRITE_TODOS_TOOL_NAME,
   AGENT_TOOL_NAME,
 } from '../tools/tool-names.js';
+import { DEFAULT_CONTEXT_FILENAME } from '../tools/memoryTool.js';
+import { formatContextFilenames } from './snippets.js';
 
 // --- Options Structs ---
 
@@ -78,6 +80,11 @@ export interface OperationalGuidelinesOptions {
    * snippets.ts for full semantics.
    */
   userProjectMemoryPath?: string;
+  /**
+   * Context filenames that load from the workspace root and its parents, in
+   * load order. See snippets.ts for full semantics.
+   */
+  contextFilenames?: string[];
 }
 
 export type SandboxMode = 'macos-seatbelt' | 'generic' | 'outside';
@@ -707,11 +714,18 @@ function toolUsageRememberingFacts(
     ? `
   - **Private Project Memory** (\`${options.userProjectMemoryPath}\`): Personal-to-the-user, project-specific notes that must **NOT** be committed to the repo. Keep this file concise: it is the private index for this workspace. Store richer detail in sibling \`*.md\` files in the same folder and use \`MEMORY.md\` to point to them.`
     : '';
+  const contextFileNames = options.contextFilenames ?? [
+    DEFAULT_CONTEXT_FILENAME,
+  ];
+  const contextFileLabel = formatContextFilenames(contextFileNames);
+  const contextFilePathLabel = formatContextFilenames(
+    contextFileNames.map((name) => `./${name}`),
+  );
   return `
-- **Instruction and Memory Files:** You persist long-lived project context by editing markdown files directly with '${EDIT_TOOL_NAME}' or '${WRITE_FILE_TOOL_NAME}'. There is no \`save_memory\` tool. The current contents of all loaded \`GEMINI.md\` files and the private project \`MEMORY.md\` index are already in your context — do not re-read them before editing.
-  - **Project Instructions** (\`./GEMINI.md\`): Team-shared architecture, conventions, workflows, and other repo guidance. **Committed to the repo and shared with the team.**
-  - **Subdirectory Instructions** (e.g. \`./src/GEMINI.md\`): Scoped instructions for one part of the project. Reference them from \`./GEMINI.md\` so they remain discoverable.${userProjectBullet}
-  Whenever the user tells you to "remember" something or states a durable personal workflow for this codebase, save it in the private project memory folder immediately. Put concise index entries in \`MEMORY.md\`; if more detail is useful, create or update a sibling \`*.md\` note in the same folder and keep \`MEMORY.md\` as the pointer. Only update \`GEMINI.md\` files when the memory is a shared project instruction or convention that belongs in the repo. If it could be either tier, ask the user. Never save transient session state, summaries of code changes, bug fixes, or task-specific findings — these files are loaded into every session and must stay lean.`;
+- **Instruction and Memory Files:** You persist long-lived project context by editing markdown files directly with '${EDIT_TOOL_NAME}' or '${WRITE_FILE_TOOL_NAME}'. There is no \`save_memory\` tool. The current contents of all loaded ${contextFileLabel} files and the private project \`MEMORY.md\` index are already in your context — do not re-read them before editing.
+  - **Project Instructions** (${contextFilePathLabel}): Team-shared architecture, conventions, workflows, and other repo guidance. **Committed to the repo and shared with the team.**
+  - **Subdirectory Instructions** (e.g. \`./src/${contextFileNames[0] ?? DEFAULT_CONTEXT_FILENAME}\`): Scoped instructions for one part of the project. Reference them from ${contextFilePathLabel} so they remain discoverable.${userProjectBullet}
+  Whenever the user tells you to "remember" something or states a durable personal workflow for this codebase, save it in the private project memory folder immediately. Put concise index entries in \`MEMORY.md\`; if more detail is useful, create or update a sibling \`*.md\` note in the same folder and keep \`MEMORY.md\` as the pointer. Only update ${contextFileLabel} files when the memory is a shared project instruction or convention that belongs in the repo. If it could be either tier, ask the user. Never save transient session state, summaries of code changes, bug fixes, or task-specific findings — these files are loaded into every session and must stay lean.`;
 }
 
 function gitRepoKeepUserInformed(interactive: boolean): string {
@@ -744,6 +758,8 @@ After your reasoning is complete, generate the final <state_snapshot> XML object
 
 A short user answer is not filler. It is the densest possible user directive, and it closes a question. Record every answer the user gave, verbatim, in <decisions>. Never list a question that has an answer as open, pending, or blocking.
 
+The user's own words carry intent that no paraphrase keeps. Record every user message that is not a tool result, in order, in <user_messages>, quoted verbatim. Never paraphrase an instruction, a correction, or a scope change. You may collapse a run of bare acknowledgements into one line, but keep every message that changes what the agent does.
+
 The structure MUST be as follows:
 
 <state_snapshot>
@@ -765,6 +781,15 @@ The structure MUST be as follows:
         -->
     </decisions>
 
+    <user_messages>
+        <!-- Every user message that is not a tool result, in order, quoted verbatim. -->
+        <!-- Keep corrections and intent changes in the user's own words. -->
+        <!-- Example:
+         - "use the legacy prompt too, not only the modern one"
+         - "no, not that file"
+        -->
+    </user_messages>
+
     <key_knowledge>
         <!-- Crucial facts and technical discoveries. -->
         <!-- Example:
@@ -773,6 +798,16 @@ The structure MUST be as follows:
          - The database uses CamelCase for column names.
         -->
     </key_knowledge>
+
+    <errors_and_fixes>
+        <!-- Errors hit and how they were resolved. -->
+        <!-- One entry per error: what failed, the cause, the fix, and any user feedback that changed the approach. -->
+        <!-- Mark an error that is still unresolved as OPEN. -->
+        <!-- Example:
+         - "ModelDialog.test.tsx": 2 failures, expected 411 to be less than 411. Cause: inherited from upstream. Fix: none, tracked separately.
+         - Build failed: missing "packages/core/src/generated/". Cause: fresh worktree. Fix: copied the directory in.
+        -->
+    </errors_and_fixes>
 
     <artifact_trail>
         <!-- Evolution of critical files and symbols. What was changed and WHY. Use this to track all significant code modifications and design decisions. -->
