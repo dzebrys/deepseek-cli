@@ -211,16 +211,16 @@ describe('getInstallationInfo', () => {
       throw new Error('Command failed');
     });
 
-    // isAutoUpdateEnabled = true -> "Attempting to automatically update"
+    // The flag no longer changes the message: auto-update was removed.
     const info = getInstallationInfo(projectRoot, true);
     expect(info.packageManager).toBe(PackageManager.PNPM);
     expect(info.isGlobal).toBe(true);
-    expect(info.updateCommand).toBe('pnpm add -g @google/gemini-cli@latest');
-    expect(info.updateMessage).toContain('Attempting to automatically update');
+    expect(info.updateCommand).toBe('pnpm add -g @dzebrys/deepseek-cli@latest');
+    expect(info.updateMessage).toBe(`Run ${info.updateCommand} to update`);
 
-    // isAutoUpdateEnabled = false -> "Please run..."
+    // The disabled path prints the same manual command.
     const infoDisabled = getInstallationInfo(projectRoot, false);
-    expect(infoDisabled.updateMessage).toContain('Please run pnpm add');
+    expect(infoDisabled.updateMessage).toBe(info.updateMessage);
   });
 
   it('should detect global yarn installation', () => {
@@ -231,18 +231,18 @@ describe('getInstallationInfo', () => {
       throw new Error('Command failed');
     });
 
-    // isAutoUpdateEnabled = true -> "Attempting to automatically update"
+    // The flag no longer changes the message: auto-update was removed.
     const info = getInstallationInfo(projectRoot, true);
     expect(info.packageManager).toBe(PackageManager.YARN);
     expect(info.isGlobal).toBe(true);
     expect(info.updateCommand).toBe(
-      'yarn global add @google/gemini-cli@latest',
+      'yarn global add @dzebrys/deepseek-cli@latest',
     );
-    expect(info.updateMessage).toContain('Attempting to automatically update');
+    expect(info.updateMessage).toBe(`Run ${info.updateCommand} to update`);
 
-    // isAutoUpdateEnabled = false -> "Please run..."
+    // The disabled path prints the same manual command.
     const infoDisabled = getInstallationInfo(projectRoot, false);
-    expect(infoDisabled.updateMessage).toContain('Please run yarn global add');
+    expect(infoDisabled.updateMessage).toBe(info.updateMessage);
   });
 
   it('should detect global bun installation', () => {
@@ -253,16 +253,16 @@ describe('getInstallationInfo', () => {
       throw new Error('Command failed');
     });
 
-    // isAutoUpdateEnabled = true -> "Attempting to automatically update"
+    // The flag no longer changes the message: auto-update was removed.
     const info = getInstallationInfo(projectRoot, true);
     expect(info.packageManager).toBe(PackageManager.BUN);
     expect(info.isGlobal).toBe(true);
-    expect(info.updateCommand).toBe('bun add -g @google/gemini-cli@latest');
-    expect(info.updateMessage).toContain('Attempting to automatically update');
+    expect(info.updateCommand).toBe('bun add -g @dzebrys/deepseek-cli@latest');
+    expect(info.updateMessage).toBe(`Run ${info.updateCommand} to update`);
 
-    // isAutoUpdateEnabled = false -> "Please run..."
+    // The disabled path prints the same manual command.
     const infoDisabled = getInstallationInfo(projectRoot, false);
-    expect(infoDisabled.updateMessage).toContain('Please run bun add');
+    expect(infoDisabled.updateMessage).toBe(info.updateMessage);
   });
 
   it('should detect local installation and identify yarn from lockfile', () => {
@@ -340,16 +340,18 @@ describe('getInstallationInfo', () => {
       throw new Error('Command failed');
     });
 
-    // isAutoUpdateEnabled = true -> "Attempting to automatically update"
+    // The flag no longer changes the message: auto-update was removed.
     const info = getInstallationInfo(projectRoot, true);
     expect(info.packageManager).toBe(PackageManager.NPM);
     expect(info.isGlobal).toBe(true);
-    expect(info.updateCommand).toBe('npm install -g @google/gemini-cli@latest');
-    expect(info.updateMessage).toContain('Attempting to automatically update');
+    expect(info.updateCommand).toBe(
+      'npm install -g @dzebrys/deepseek-cli@latest',
+    );
+    expect(info.updateMessage).toBe(`Run ${info.updateCommand} to update`);
 
-    // isAutoUpdateEnabled = false -> "Please run..."
+    // The disabled path prints the same manual command.
     const infoDisabled = getInstallationInfo(projectRoot, false);
-    expect(infoDisabled.updateMessage).toContain('Please run npm install');
+    expect(infoDisabled.updateMessage).toBe(info.updateMessage);
   });
 
   it('should detect Volta installation (Unix-style)', () => {
@@ -361,7 +363,9 @@ describe('getInstallationInfo', () => {
     const info = getInstallationInfo(projectRoot, true);
 
     expect(info.packageManager).toBe(PackageManager.VOLTA);
-    expect(info.updateCommand).toBe('volta install @google/gemini-cli@latest');
+    expect(info.updateCommand).toBe(
+      'volta install @dzebrys/deepseek-cli@latest',
+    );
   });
 
   it('should detect Volta installation (Windows-style)', () => {
@@ -373,7 +377,9 @@ describe('getInstallationInfo', () => {
     const info = getInstallationInfo(projectRoot, true);
 
     expect(info.packageManager).toBe(PackageManager.VOLTA);
-    expect(info.updateCommand).toBe('volta install @google/gemini-cli@latest');
+    expect(info.updateCommand).toBe(
+      'volta install @dzebrys/deepseek-cli@latest',
+    );
   });
 
   it('should NOT detect Homebrew if gemini-cli is installed in brew but running from npm location', () => {

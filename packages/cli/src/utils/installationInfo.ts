@@ -35,7 +35,7 @@ export interface InstallationInfo {
 
 export function getInstallationInfo(
   projectRoot: string,
-  isAutoUpdateEnabled: boolean,
+  _isAutoUpdateEnabled: boolean,
 ): InstallationInfo {
   const cliPath = process.argv[1];
   if (!cliPath) {
@@ -119,7 +119,7 @@ export function getInstallationInfo(
 
     // Check for Volta
     if (realPath.includes('/.volta/') || realPath.includes('/Volta/')) {
-      const updateCommand = 'volta install @sluisr/deepseek-cli@latest';
+      const updateCommand = 'volta install @dzebrys/deepseek-cli@latest';
       return {
         packageManager: PackageManager.VOLTA,
         isGlobal: true,
@@ -130,7 +130,7 @@ export function getInstallationInfo(
 
     // Check for pnpm
     if (realPath.includes('/pnpm/global') || realPath.includes('/.pnpm')) {
-      const updateCommand = 'pnpm add -g @sluisr/deepseek-cli@latest';
+      const updateCommand = 'pnpm add -g @dzebrys/deepseek-cli@latest';
       return {
         packageManager: PackageManager.PNPM,
         isGlobal: true,
@@ -141,7 +141,7 @@ export function getInstallationInfo(
 
     // Check for yarn
     if (realPath.includes('/.yarn/global')) {
-      const updateCommand = 'yarn global add @sluisr/deepseek-cli@latest';
+      const updateCommand = 'yarn global add @dzebrys/deepseek-cli@latest';
       return {
         packageManager: PackageManager.YARN,
         isGlobal: true,
@@ -159,7 +159,7 @@ export function getInstallationInfo(
       };
     }
     if (realPath.includes('/.bun/install/global')) {
-      const updateCommand = 'bun add -g @sluisr/deepseek-cli@latest';
+      const updateCommand = 'bun add -g @dzebrys/deepseek-cli@latest';
       return {
         packageManager: PackageManager.BUN,
         isGlobal: true,
@@ -190,7 +190,7 @@ export function getInstallationInfo(
     }
 
     // Assume global npm
-    const updateCommand = 'npm install -g @sluisr/deepseek-cli@latest';
+    const updateCommand = 'npm install -g @dzebrys/deepseek-cli@latest';
     return {
       packageManager: PackageManager.NPM,
       isGlobal: true,
