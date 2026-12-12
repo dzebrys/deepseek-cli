@@ -248,7 +248,7 @@ function toPart(part: PartUnion): Part {
   // The CountToken API expects parts to have certain required "oneof" fields initialized,
   // but thought parts don't conform to this schema and cause API failures
   if ('thought' in part && part.thought) {
-    const thoughtText = `[Thought: ${part.thought}]`;
+    const thought: unknown = part.thought;
 
     const newPart = { ...part };
     delete (newPart as Record<string, unknown>)['thought'];
@@ -265,9 +265,18 @@ function toPart(part: PartUnion): Part {
     }
 
     // If no other valid API content, this must be a text part.
-    // Combine existing text (if any) with the thought, preserving other properties.
     const text = (newPart as { text?: unknown }).text;
     const existingText = text ? String(text) : '';
+
+    if (typeof thought !== 'string') {
+      // `thought` is the SDK's boolean flag and the reasoning already lives in
+      // `text`, so dropping the flag keeps the content intact.
+      return existingText ? { ...newPart, text: existingText } : newPart;
+    }
+
+    // Older callers store the thought subject in `thought`. Inline it so the
+    // CountToken API sees the same content a text part would carry.
+    const thoughtText = `[Thought: ${thought}]`;
     const combinedText = existingText
       ? `${existingText}\n${thoughtText}`
       : thoughtText;

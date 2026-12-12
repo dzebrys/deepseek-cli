@@ -12,6 +12,23 @@ import type {
 } from '@google/genai';
 
 /**
+ * Formats a thought part for verbose output.
+ *
+ * The GenAI SDK sets `thought` to `true` as a flag and keeps the reasoning text
+ * in `text`. Printing the flag emits `[Thought: true]` once per reasoning part,
+ * so a flagged thought contributes no text here; the CLI renders reasoning as
+ * separate thinking items. Older recordings store the subject in `thought` as a
+ * string, and that subject is kept.
+ */
+function formatThoughtPart(part: Part): string {
+  const thought: unknown = part.thought;
+  if (typeof thought === 'string' && thought.length > 0) {
+    return `[Thought: ${thought}]`;
+  }
+  return '';
+}
+
+/**
  * Converts a PartListUnion into a string.
  * If verbose is true, includes summary representations of non-text parts.
  */
@@ -29,21 +46,14 @@ export function partToString(
     return value.map((part) => partToString(part, options)).join('');
   }
 
-  // Cast to Part, assuming it might contain project-specific fields
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-  const part = value as Part & {
-    videoMetadata?: unknown;
-    thought?: string;
-    codeExecutionResult?: unknown;
-    executableCode?: unknown;
-  };
+  const part: Part = value;
 
   if (options?.verbose) {
     if (part.videoMetadata !== undefined) {
       return `[Video Metadata]`;
     }
     if (part.thought !== undefined) {
-      return `[Thought: ${part.thought}]`;
+      return formatThoughtPart(part);
     }
     if (part.codeExecutionResult !== undefined) {
       return `[Code Execution Result]`;

@@ -90,6 +90,20 @@ describe('partUtils', () => {
       expect(partToString(part, verboseOptions)).toBe('[Thought: thinking]');
     });
 
+    it('should omit the boolean thought flag instead of printing it', () => {
+      const part: Part = { text: 'reasoning about the problem', thought: true };
+      expect(partToString(part, verboseOptions)).toBe('');
+    });
+
+    it('should join reasoning parts into the answer without thought labels', () => {
+      const parts: Part[] = [
+        { text: 'step one', thought: true },
+        { text: 'step two', thought: true },
+        { text: 'answer' },
+      ];
+      expect(partToString(parts, verboseOptions)).toBe('answer');
+    });
+
     it('should return descriptive string for codeExecutionResult part', () => {
       const part = { codeExecutionResult: {} } as Part;
       expect(partToString(part, verboseOptions)).toBe(

@@ -439,6 +439,22 @@ describe('converter', () => {
       ]);
     });
 
+    it('should strip a boolean thought flag without printing it', () => {
+      const contentWithBooleanThought: ContentListUnion = {
+        role: 'model',
+        parts: [
+          { text: 'reasoning', thought: true },
+          { text: 'answer' },
+        ],
+      };
+      expect(toContents(contentWithBooleanThought)).toEqual([
+        {
+          role: 'model',
+          parts: [{ text: 'reasoning' }, { text: 'answer' }],
+        },
+      ]);
+    });
+
     it('should combine text and thought for text parts with thoughts', () => {
       const contentWithTextAndThought: ContentListUnion = {
         role: 'model',
