@@ -14,7 +14,10 @@ describe('DeepSeekContentGenerator', () => {
   let originalFetch: typeof globalThis.fetch;
 
   beforeEach(() => {
-    generator = new DeepSeekContentGenerator('test-api-key', 'https://api.deepseek.com');
+    generator = new DeepSeekContentGenerator(
+      'test-api-key',
+      'https://api.deepseek.com',
+    );
     originalFetch = globalThis.fetch;
   });
 
@@ -60,16 +63,23 @@ describe('DeepSeekContentGenerator', () => {
       };
 
       const body = (generator as any).mapGoogleToDeepSeek(request);
-      const conversationMessages = body.messages.filter((m: any) => m.role !== 'system');
+      const conversationMessages = body.messages.filter(
+        (m: any) => m.role !== 'system',
+      );
       expect(conversationMessages).toHaveLength(3);
-      expect(conversationMessages[0]).toEqual({ role: 'user', content: 'Please read foo.ts' });
+      expect(conversationMessages[0]).toEqual({
+        role: 'user',
+        content: 'Please read foo.ts',
+      });
       expect(conversationMessages[1].role).toBe('assistant');
       expect(conversationMessages[1].tool_calls).toHaveLength(1);
       expect(conversationMessages[1].tool_calls[0].id).toBe('call_00_12345');
 
       expect(conversationMessages[2].role).toBe('tool');
       expect(conversationMessages[2].tool_call_id).toBe('call_00_12345');
-      expect(conversationMessages[2].content).toBe('{"content":"console.log(\\"hello\\");"}');
+      expect(conversationMessages[2].content).toBe(
+        '{"content":"console.log(\\"hello\\");"}',
+      );
     });
 
     it('preserves pending tool calls across non-tool intermediate user turns', () => {
@@ -192,20 +202,27 @@ describe('DeepSeekContentGenerator', () => {
         contents: [{ role: 'user', parts: [{ text: 'Hi' }] }],
       };
 
-      const genStream = await generator.generateContentStream(request, 'prompt-1', LlmRole.MAIN);
+      const genStream = await generator.generateContentStream(
+        request,
+        'prompt-1',
+        LlmRole.MAIN,
+      );
       const chunks = [];
       for await (const chunk of genStream) {
         chunks.push(chunk);
       }
 
       // Must have received text chunks and a final chunk with finishReason STOP
-      const finishChunk = chunks.find((c) => c.candidates?.[0]?.finishReason === 'STOP');
+      const finishChunk = chunks.find(
+        (c) => c.candidates?.[0]?.finishReason === 'STOP',
+      );
       expect(finishChunk).toBeDefined();
     });
 
     it('retries on HTTP 429 and 503 before succeeding', async () => {
       let callCount = 0;
-      const sseData = 'data: {"choices":[{"delta":{"content":"Success after retry"}}]}\n\ndata: [DONE]\n\n';
+      const sseData =
+        'data: {"choices":[{"delta":{"content":"Success after retry"}}]}\n\ndata: [DONE]\n\n';
 
       globalThis.fetch = vi.fn().mockImplementation(async () => {
         callCount++;
@@ -234,7 +251,11 @@ describe('DeepSeekContentGenerator', () => {
         contents: [{ role: 'user', parts: [{ text: 'Hi' }] }],
       };
 
-      const genStream = await generator.generateContentStream(request, 'prompt-2', LlmRole.MAIN);
+      const genStream = await generator.generateContentStream(
+        request,
+        'prompt-2',
+        LlmRole.MAIN,
+      );
       const chunks = [];
       for await (const chunk of genStream) {
         chunks.push(chunk);
@@ -285,9 +306,15 @@ describe('DeepSeekContentGenerator', () => {
         contents: [{ role: 'user', parts: [{ text: 'Hello' }] }],
       };
 
-      const res = await generator.generateContent(request, 'prompt-3', LlmRole.MAIN);
+      const res = await generator.generateContent(
+        request,
+        'prompt-3',
+        LlmRole.MAIN,
+      );
       expect(callCount).toBe(2);
-      expect(res.candidates?.[0]?.content?.parts?.[0]?.text).toBe('Hello world!');
+      expect(res.candidates?.[0]?.content?.parts?.[0]?.text).toBe(
+        'Hello world!',
+      );
     });
   });
 });

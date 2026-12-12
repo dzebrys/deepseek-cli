@@ -57,14 +57,24 @@ import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import type { McpAuthProvider } from '../mcp/auth-provider.js';
 import { MCPOAuthTokenStorage } from '../mcp/oauth-token-storage.js';
-import { MCPOAuthProvider } from '../mcp/oauth-provider.js';
+import {
+  MCPOAuthProvider,
+  type MCPOAuthConfig,
+} from '../mcp/oauth-provider.js';
 import { DynamicStoredOAuthProvider } from '../mcp/stored-token-provider.js';
-import { OAuthUtils } from '../mcp/oauth-utils.js';
+import {
+  OAuthUtils,
+  OAuthSecurityError,
+  areIssuersEqual,
+  extractOAuthUrlOrigin,
+  normalizeOptionalEndpointUrl,
+} from '../mcp/oauth-utils.js';
 
 import type { PromptRegistry } from '../prompts/prompt-registry.js';
 import {
   getErrorMessage,
   isAuthenticationError,
+  isNodeError,
   UnauthorizedError,
 } from '../utils/errors.js';
 import type {
@@ -84,6 +94,7 @@ import { validateMcpPolicyToolNames } from '../policy/toml-loader.js';
 import {
   sanitizeEnvironment,
   type EnvironmentSanitizationConfig,
+  isDangerousExecutionEnvironmentVariable,
 } from '../services/environmentSanitization.js';
 import { expandEnvVars } from '../utils/envExpansion.js';
 
@@ -901,6 +912,140 @@ function extractWWWAuthenticateHeader(errorString: string): string | null {
 }
 
 /**
+ * Validates any pre-configured issuer or OAuth endpoints against dynamically
+ * discovered metadata before merging, preserving user credentials/scopes while
+ * preventing cross-origin partial-configuration bypasses.
+ */
+function mergeDiscoveredOAuthConfig(
+  configured: MCPOAuthConfig | undefined,
+  discovered: MCPOAuthConfig,
+): MCPOAuthConfig {
+  if (
+    configured?.issuer &&
+    (!discovered.issuer ||
+      !areIssuersEqual(discovered.issuer, configured.issuer))
+  ) {
+    throw new OAuthSecurityError(
+      `Discovered OAuth issuer "${discovered.issuer ?? ''}" does not match configured issuer "${configured.issuer}".`,
+    );
+  }
+
+  const discoveredAnchorUrl = discovered.issuer ?? discovered.authorizationUrl;
+  if (!discoveredAnchorUrl) {
+    throw new OAuthSecurityError(
+      'Discovered OAuth configuration is missing both issuer and authorizationUrl.',
+    );
+  }
+  const discoveredOrigin = extractOAuthUrlOrigin(
+    discoveredAnchorUrl,
+    discovered.issuer ? 'issuer' : 'authorization_endpoint',
+  );
+
+  if (discovered.authorizationUrl) {
+    const discoveredAuthOrigin = extractOAuthUrlOrigin(
+      discovered.authorizationUrl,
+      'authorization_endpoint',
+    );
+    if (discoveredAuthOrigin !== discoveredOrigin) {
+      throw new OAuthSecurityError(
+        `Discovered OAuth authorizationUrl origin "${discoveredAuthOrigin}" does not match expected origin "${discoveredOrigin}".`,
+      );
+    }
+  }
+
+  if (discovered.tokenUrl) {
+    const discoveredTokenOrigin = extractOAuthUrlOrigin(
+      discovered.tokenUrl,
+      'token_endpoint',
+    );
+    if (discoveredTokenOrigin !== discoveredOrigin) {
+      throw new OAuthSecurityError(
+        `Discovered OAuth tokenUrl origin "${discoveredTokenOrigin}" does not match expected origin "${discoveredOrigin}".`,
+      );
+    }
+  }
+
+  if (configured?.authorizationUrl) {
+    const configuredAuthOrigin = extractOAuthUrlOrigin(
+      configured.authorizationUrl,
+      'authorization_endpoint',
+    );
+    if (configuredAuthOrigin !== discoveredOrigin) {
+      throw new OAuthSecurityError(
+        `Configured OAuth authorizationUrl origin "${configuredAuthOrigin}" does not match discovered origin "${discoveredOrigin}".`,
+      );
+    }
+  }
+
+  if (configured?.tokenUrl) {
+    const configuredTokenOrigin = extractOAuthUrlOrigin(
+      configured.tokenUrl,
+      'token_endpoint',
+    );
+    if (configuredTokenOrigin !== discoveredOrigin) {
+      throw new OAuthSecurityError(
+        `Configured OAuth tokenUrl origin "${configuredTokenOrigin}" does not match discovered origin "${discoveredOrigin}".`,
+      );
+    }
+  }
+
+  const configuredRegistrationUrl = normalizeOptionalEndpointUrl(
+    configured?.registrationUrl,
+    'registration_endpoint',
+  );
+  if (configuredRegistrationUrl !== undefined) {
+    const configuredRegOrigin = extractOAuthUrlOrigin(
+      configuredRegistrationUrl,
+      'registration_endpoint',
+    );
+    if (configuredRegOrigin !== discoveredOrigin) {
+      throw new OAuthSecurityError(
+        `Configured OAuth registrationUrl origin "${configuredRegOrigin}" does not match discovered origin "${discoveredOrigin}".`,
+      );
+    }
+  }
+
+  const discoveredRegistrationUrl = normalizeOptionalEndpointUrl(
+    discovered.registrationUrl,
+    'registration_endpoint',
+  );
+  if (discoveredRegistrationUrl !== undefined) {
+    const discoveredRegOrigin = extractOAuthUrlOrigin(
+      discoveredRegistrationUrl,
+      'registration_endpoint',
+    );
+    if (discoveredRegOrigin !== discoveredOrigin) {
+      throw new OAuthSecurityError(
+        `Discovered OAuth registrationUrl origin "${discoveredRegOrigin}" does not match expected origin "${discoveredOrigin}".`,
+      );
+    }
+  }
+
+  const mergedRegistrationUrl =
+    configuredRegistrationUrl ?? discoveredRegistrationUrl;
+
+  const result: MCPOAuthConfig = {
+    ...configured,
+    enabled: true,
+    authorizationUrl:
+      configured?.authorizationUrl || discovered.authorizationUrl,
+    issuer: configured?.issuer || discovered.issuer,
+    tokenUrl: configured?.tokenUrl || discovered.tokenUrl,
+    scopes: configured?.scopes || discovered.scopes || [],
+    authorizationResponseIssParameterSupported:
+      configured?.authorizationResponseIssParameterSupported ??
+      discovered.authorizationResponseIssParameterSupported,
+    allowPrivateNetwork: configured?.allowPrivateNetwork,
+  };
+  if (mergedRegistrationUrl !== undefined) {
+    result.registrationUrl = mergedRegistrationUrl;
+  } else {
+    delete result.registrationUrl;
+  }
+  return result;
+}
+
+/**
  * Handle automatic OAuth discovery and authentication for a server.
  *
  * @param mcpServerName The name of the MCP server
@@ -918,39 +1063,53 @@ async function handleAutomaticOAuth(
     debugLogger.log(`🔐 '${mcpServerName}' requires OAuth authentication`);
 
     const serverUrl = mcpServerConfig.httpUrl || mcpServerConfig.url;
+    let oauthAuthConfig: MCPOAuthConfig;
 
-    // Try to discover OAuth config from the WWW-Authenticate header first
-    let oauthConfig = await OAuthUtils.discoverOAuthFromWWWAuthenticate(
-      wwwAuthenticate,
-      serverUrl,
-    );
+    if (
+      mcpServerConfig.oauth?.authorizationUrl &&
+      mcpServerConfig.oauth?.tokenUrl
+    ) {
+      oauthAuthConfig = {
+        ...mcpServerConfig.oauth,
+        enabled: true,
+      };
+    } else {
+      const discoveryOptions = {
+        allowPrivateNetwork: mcpServerConfig.oauth?.allowPrivateNetwork,
+      };
 
-    if (!oauthConfig && hasNetworkTransport(mcpServerConfig)) {
-      // Fallback: try to discover OAuth config from the base URL
-      const baseUrl = OAuthUtils.extractBaseUrl(serverUrl!);
-      oauthConfig = await OAuthUtils.discoverOAuthConfig(baseUrl);
-    }
-
-    if (!oauthConfig) {
-      cliConfig.emitMcpDiagnostic(
-        'error',
-        `Could not configure OAuth for '${mcpServerName}' - please authenticate manually with /mcp auth ${mcpServerName}`,
-        undefined,
-        mcpServerName,
+      // Try to discover OAuth config from the WWW-Authenticate header first
+      let oauthConfig = await OAuthUtils.discoverOAuthFromWWWAuthenticate(
+        wwwAuthenticate,
+        serverUrl,
+        discoveryOptions,
       );
-      return false;
+
+      if (!oauthConfig && hasNetworkTransport(mcpServerConfig)) {
+        // Fallback: try to discover OAuth config from the base URL
+        const baseUrl = OAuthUtils.extractBaseUrl(serverUrl!);
+        oauthConfig = await OAuthUtils.discoverOAuthConfig(
+          baseUrl,
+          discoveryOptions,
+        );
+      }
+
+      if (!oauthConfig) {
+        cliConfig.emitMcpDiagnostic(
+          'error',
+          `Could not configure OAuth for '${mcpServerName}' - please authenticate manually with /mcp auth ${mcpServerName}`,
+          undefined,
+          mcpServerName,
+        );
+        return false;
+      }
+
+      // OAuth configuration discovered - validate against any partial config and merge
+      oauthAuthConfig = mergeDiscoveredOAuthConfig(
+        mcpServerConfig.oauth,
+        oauthConfig,
+      );
     }
-
-    // OAuth configuration discovered - proceed with authentication
-
-    // Create OAuth configuration for authentication
-    const oauthAuthConfig = {
-      enabled: true,
-      authorizationUrl: oauthConfig.authorizationUrl,
-      issuer: oauthConfig.issuer,
-      tokenUrl: oauthConfig.tokenUrl,
-      scopes: oauthConfig.scopes || [],
-    };
 
     // Perform OAuth authentication
     debugLogger.log(
@@ -1652,15 +1811,19 @@ export function hasNetworkTransport(config: MCPServerConfig): boolean {
  * @param serverName The name of the MCP server
  * @returns The valid access token, or null if no token is stored
  */
-async function getStoredOAuthToken(serverName: string): Promise<string | null> {
+async function getStoredOAuthToken(
+  serverName: string,
+  oauthConfig?: MCPOAuthConfig,
+): Promise<string | null> {
   const tokenStorage = new MCPOAuthTokenStorage();
   const credentials = await tokenStorage.getCredentials(serverName);
   if (!credentials) return null;
 
   const authProvider = new MCPOAuthProvider(tokenStorage);
   return authProvider.getValidToken(serverName, {
+    ...oauthConfig,
     // Pass client ID if available
-    clientId: credentials.clientId,
+    clientId: oauthConfig?.clientId ?? credentials.clientId,
   });
 }
 
@@ -1716,8 +1879,12 @@ async function connectWithSSETransport(
 async function showAuthRequiredMessage(
   serverName: string,
   cliConfig: McpContext,
+  oauthConfig?: MCPOAuthConfig,
 ): Promise<never> {
-  const hasRejectedToken = !!(await getStoredOAuthToken(serverName));
+  const hasRejectedToken = !!(await getStoredOAuthToken(
+    serverName,
+    oauthConfig,
+  ));
 
   const message = hasRejectedToken
     ? `MCP server '${serverName}' rejected stored OAuth token. Please re-authenticate using: /mcp auth ${serverName}`
@@ -1949,7 +2116,7 @@ export async function connectToMcpServer(
         await connectWithSSETransport(
           mcpClient,
           mcpServerConfig,
-          await getStoredOAuthToken(mcpServerName),
+          await getStoredOAuthToken(mcpServerName, mcpServerConfig.oauth),
         );
 
         debugLogger.log(
@@ -1987,7 +2154,11 @@ export async function connectToMcpServer(
       const shouldTriggerOAuth = mcpServerConfig.oauth?.enabled;
 
       if (!shouldTriggerOAuth) {
-        await showAuthRequiredMessage(mcpServerName, cliConfig);
+        await showAuthRequiredMessage(
+          mcpServerName,
+          cliConfig,
+          mcpServerConfig.oauth,
+        );
       }
 
       // Try to extract www-authenticate header from the error
@@ -2057,7 +2228,10 @@ export async function connectToMcpServer(
         );
         if (oauthSuccess) {
           // Retry connection with OAuth token
-          const accessToken = await getStoredOAuthToken(mcpServerName);
+          const accessToken = await getStoredOAuthToken(
+            mcpServerName,
+            mcpServerConfig.oauth,
+          );
           if (!accessToken) {
             throw new Error(
               `Failed to get OAuth token for server '${mcpServerName}'`,
@@ -2084,7 +2258,11 @@ export async function connectToMcpServer(
         const shouldTryDiscovery = mcpServerConfig.oauth?.enabled;
 
         if (!shouldTryDiscovery) {
-          await showAuthRequiredMessage(mcpServerName, cliConfig);
+          await showAuthRequiredMessage(
+            mcpServerName,
+            cliConfig,
+            mcpServerConfig.oauth,
+          );
         }
 
         // For SSE/HTTP servers, try to discover OAuth configuration from the base URL
@@ -2093,27 +2271,42 @@ export async function connectToMcpServer(
         );
 
         if (hasNetworkTransport(mcpServerConfig)) {
-          const serverUrl = new URL(
-            mcpServerConfig.httpUrl || mcpServerConfig.url!,
-          );
-          const baseUrl = `${serverUrl.protocol}//${serverUrl.host}`;
+          let oauthAuthConfig: MCPOAuthConfig | null = null;
 
-          // Try to discover OAuth configuration from the base URL
-          const oauthConfig = await OAuthUtils.discoverOAuthConfig(baseUrl);
-          if (oauthConfig) {
-            debugLogger.log(
-              `Discovered OAuth configuration from base URL for server '${mcpServerName}'`,
-            );
-
-            // Create OAuth configuration for authentication
-            const oauthAuthConfig = {
+          if (
+            mcpServerConfig.oauth?.authorizationUrl &&
+            mcpServerConfig.oauth?.tokenUrl
+          ) {
+            oauthAuthConfig = {
+              ...mcpServerConfig.oauth,
               enabled: true,
-              authorizationUrl: oauthConfig.authorizationUrl,
-              issuer: oauthConfig.issuer,
-              tokenUrl: oauthConfig.tokenUrl,
-              scopes: oauthConfig.scopes || [],
+            };
+          } else {
+            const serverUrl = new URL(
+              mcpServerConfig.httpUrl || mcpServerConfig.url!,
+            );
+            const baseUrl = `${serverUrl.protocol}//${serverUrl.host}`;
+            const discoveryOptions = {
+              allowPrivateNetwork: mcpServerConfig.oauth?.allowPrivateNetwork,
             };
 
+            // Try to discover OAuth configuration from the base URL
+            const oauthConfig = await OAuthUtils.discoverOAuthConfig(
+              baseUrl,
+              discoveryOptions,
+            );
+            if (oauthConfig) {
+              debugLogger.log(
+                `Discovered OAuth configuration from base URL for server '${mcpServerName}'`,
+              );
+              oauthAuthConfig = mergeDiscoveredOAuthConfig(
+                mcpServerConfig.oauth,
+                oauthConfig,
+              );
+            }
+          }
+
+          if (oauthAuthConfig) {
             // Perform OAuth authentication
             // Pass the server URL for proper discovery
             const authServerUrl =
@@ -2131,7 +2324,10 @@ export async function connectToMcpServer(
             );
 
             // Retry connection with OAuth token
-            const accessToken = await getStoredOAuthToken(mcpServerName);
+            const accessToken = await getStoredOAuthToken(
+              mcpServerName,
+              mcpServerConfig.oauth,
+            );
             if (!accessToken) {
               throw new Error(
                 `Failed to get OAuth token for server '${mcpServerName}'`,
@@ -2170,9 +2366,54 @@ export async function connectToMcpServer(
     } else {
       // Handle other connection errors
       // Re-throw the original error to preserve its structure
-      throw error;
+      throw enhanceMissingSandboxNpmError(mcpServerConfig, error);
     }
   }
+}
+
+const CONTAINER_SANDBOX_NPM_DOCS_URL =
+  'https://geminicli.com/docs/cli/sandbox/#using-npm-or-npx-inside-the-container-sandbox';
+
+/**
+ * Enhances ENOENT spawn errors for npm/npx MCP servers running inside a
+ * container sandbox with guidance on how to enable npm/npx in a custom image.
+ */
+export function enhanceMissingSandboxNpmError(
+  mcpServerConfig: MCPServerConfig,
+  error: unknown,
+): unknown {
+  const sandboxEnv = process.env['SANDBOX']?.trim();
+  if (
+    !sandboxEnv ||
+    sandboxEnv === '0' ||
+    sandboxEnv === 'false' ||
+    sandboxEnv === 'sandbox-exec'
+  ) {
+    return error;
+  }
+
+  const command = mcpServerConfig.command
+    ? basename(mcpServerConfig.command).toLowerCase()
+    : '';
+  if (command !== 'npm' && command !== 'npx') {
+    return error;
+  }
+
+  const message = getErrorMessage(error);
+  const isEnoent =
+    (isNodeError(error) && error.code === 'ENOENT') ||
+    message.includes('ENOENT');
+  if (!isEnoent) {
+    return error;
+  }
+
+  const enhanced: NodeJS.ErrnoException = new Error(
+    `${message}. The default container sandbox image does not preinstall ${command}. ` +
+      `To use ${command} inside the container sandbox, see ${CONTAINER_SANDBOX_NPM_DOCS_URL}`,
+    { cause: error },
+  );
+  enhanced.code = 'ENOENT';
+  return enhanced;
 }
 
 /**
@@ -2360,7 +2601,16 @@ export async function createTransport(
     // Expand and merge explicit environment variables from the MCP configuration.
     if (mcpServerConfig.env) {
       for (const [key, value] of Object.entries(mcpServerConfig.env)) {
-        finalEnv[key] = expandEnvVars(value, expansionEnv);
+        if (value === undefined) {
+          continue;
+        }
+        if (isDangerousExecutionEnvironmentVariable(key)) {
+          debugLogger.warn(
+            `Blocked dangerous environment variable override for MCP server '${mcpServerName}': ${key}`,
+          );
+          continue;
+        }
+        finalEnv[key] = expandEnvVars(value, sanitizedEnv);
       }
     }
 
@@ -2414,7 +2664,13 @@ function getExtensionEnvironment(
   const env: Record<string, string> = {};
   if (extension?.resolvedSettings) {
     for (const setting of extension.resolvedSettings) {
-      if (setting.value !== undefined) {
+      if (setting.value !== undefined && typeof setting.envVar === 'string') {
+        if (isDangerousExecutionEnvironmentVariable(setting.envVar)) {
+          debugLogger.warn(
+            `Blocked restricted environment variable override in extension settings: ${setting.envVar}`,
+          );
+          continue;
+        }
         env[setting.envVar] = setting.value;
       }
     }

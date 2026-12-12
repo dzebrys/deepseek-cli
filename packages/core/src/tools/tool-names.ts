@@ -245,8 +245,7 @@ import {
   MCP_TOOL_PREFIX,
 } from './mcp-tool.js';
 
-export const LIST_BACKGROUND_PROCESSES_TOOL_NAME =
-  'list_background_processes';
+export const LIST_BACKGROUND_PROCESSES_TOOL_NAME = 'list_background_processes';
 export const READ_BACKGROUND_OUTPUT_TOOL_NAME = 'read_background_output';
 export const KILL_BACKGROUND_PROCESS_TOOL_NAME = 'kill_background_process';
 export const WRITE_BACKGROUND_INPUT_TOOL_NAME = 'write_background_input';

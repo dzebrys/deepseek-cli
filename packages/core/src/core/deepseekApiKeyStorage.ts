@@ -42,7 +42,10 @@ export async function saveDeepSeekApiKey(
     try {
       await storage.deleteCredentials(DEFAULT_KEY_ENTRY);
     } catch (error: unknown) {
-      debugLogger.warn('Failed to delete DeepSeek API key from storage:', error);
+      debugLogger.warn(
+        'Failed to delete DeepSeek API key from storage:',
+        error,
+      );
     }
     return;
   }

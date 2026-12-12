@@ -464,7 +464,10 @@ export const Footer: React.FC = () => {
           id,
           header,
           () => (
-            <MemoryUsageDisplay color={itemColor} isActive={!copyModeEnabled} />
+            <MemoryUsageDisplay
+              color={itemColor}
+              isActive={!copyModeEnabled && uiState.constrainHeight}
+            />
           ),
           10,
         );
@@ -556,9 +559,7 @@ export const Footer: React.FC = () => {
             id,
             header,
             () => (
-              <Text color={theme.text.accent}>
-                {activeTasksCount} running
-              </Text>
+              <Text color={theme.text.accent}>{activeTasksCount} running</Text>
             ),
             str.length,
           );

@@ -35,7 +35,9 @@ describe('Background Process Management Tools (Kill & Write Input)', () => {
   describe('kill_background_process', () => {
     it('should return error if process is not found in session history', async () => {
       const invocation = killTool.build({ pid: 12345 });
-      (invocation as any).context = { config: { getSessionId: () => 'default' } };
+      (invocation as any).context = {
+        config: { getSessionId: () => 'default' },
+      };
       const result = await invocation.execute({
         abortSignal: new AbortController().signal,
       });
@@ -59,7 +61,9 @@ describe('Background Process Management Tools (Kill & Write Input)', () => {
       );
 
       const invocation = killTool.build({ pid });
-      (invocation as any).context = { config: { getSessionId: () => 'default' } };
+      (invocation as any).context = {
+        config: { getSessionId: () => 'default' },
+      };
       const result = await invocation.execute({
         abortSignal: new AbortController().signal,
       });
@@ -80,23 +84,31 @@ describe('Background Process Management Tools (Kill & Write Input)', () => {
         history,
       );
 
-      const killSpy = vi.spyOn(ExecutionLifecycleService, 'kill').mockImplementation(() => {});
+      const killSpy = vi
+        .spyOn(ExecutionLifecycleService, 'kill')
+        .mockImplementation(() => {});
 
       const invocation = killTool.build({ pid });
-      (invocation as any).context = { config: { getSessionId: () => 'default' } };
+      (invocation as any).context = {
+        config: { getSessionId: () => 'default' },
+      };
       const result = await invocation.execute({
         abortSignal: new AbortController().signal,
       });
 
       expect(killSpy).toHaveBeenCalledWith(pid);
-      expect(result.llmContent).toContain('Successfully terminated background process with PID 99999');
+      expect(result.llmContent).toContain(
+        'Successfully terminated background process with PID 99999',
+      );
     });
   });
 
   describe('write_background_input', () => {
     it('should return error if process not found', async () => {
       const invocation = writeTool.build({ pid: 11111, input: 'yes' });
-      (invocation as any).context = { config: { getSessionId: () => 'default' } };
+      (invocation as any).context = {
+        config: { getSessionId: () => 'default' },
+      };
       const result = await invocation.execute({
         abortSignal: new AbortController().signal,
       });
@@ -121,7 +133,9 @@ describe('Background Process Management Tools (Kill & Write Input)', () => {
       vi.spyOn(ExecutionLifecycleService, 'isActive').mockReturnValue(false);
 
       const invocation = writeTool.build({ pid, input: 'yes' });
-      (invocation as any).context = { config: { getSessionId: () => 'default' } };
+      (invocation as any).context = {
+        config: { getSessionId: () => 'default' },
+      };
       const result = await invocation.execute({
         abortSignal: new AbortController().signal,
       });
@@ -144,16 +158,22 @@ describe('Background Process Management Tools (Kill & Write Input)', () => {
       );
 
       vi.spyOn(ExecutionLifecycleService, 'isActive').mockReturnValue(true);
-      const writeSpy = vi.spyOn(ExecutionLifecycleService, 'writeInput').mockImplementation(() => {});
+      const writeSpy = vi
+        .spyOn(ExecutionLifecycleService, 'writeInput')
+        .mockImplementation(() => {});
 
       const invocation = writeTool.build({ pid, input: 'y' });
-      (invocation as any).context = { config: { getSessionId: () => 'default' } };
+      (invocation as any).context = {
+        config: { getSessionId: () => 'default' },
+      };
       const result = await invocation.execute({
         abortSignal: new AbortController().signal,
       });
 
       expect(writeSpy).toHaveBeenCalledWith(pid, 'y\n');
-      expect(result.llmContent).toContain('Successfully sent input to background process 33333');
+      expect(result.llmContent).toContain(
+        'Successfully sent input to background process 33333',
+      );
     });
   });
 });

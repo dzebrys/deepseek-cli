@@ -1,7 +1,9 @@
 /**
  * @license
- * Copyright 2026 sluisr
+ * Copyright 2026 Google LLC
  * SPDX-License-Identifier: Apache-2.0
+ *
+ * @license
  */
 
 import {
@@ -13,7 +15,8 @@ import {
 export const infoCommand: SlashCommand = {
   name: 'info',
   altNames: ['author', 'credits', 'links'],
-  description: 'Show info about the DeepSeek CLI port, author, and social links.',
+  description:
+    'Show info about the DeepSeek CLI port, author, and social links.',
   kind: CommandKind.BUILT_IN,
   autoExecute: false,
   action: async (context: CommandContext, _args: string) => {

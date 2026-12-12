@@ -1,8 +1,9 @@
 /**
  * @license
  * Copyright 2026 Google LLC
- * Copyright 2026 sluisr
  * SPDX-License-Identifier: Apache-2.0
+ *
+ * @license
  */
 
 import {

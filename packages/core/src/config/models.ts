@@ -6,6 +6,8 @@
 
 export interface ModelResolutionContext {
   useGemini3_1?: boolean;
+  useLatestFlashLite?: boolean;
+  useLatestFlash?: boolean;
   useGemini3_5Flash?: boolean;
   useCustomTools?: boolean;
   hasAccessToPreview?: boolean;
@@ -49,23 +51,55 @@ export interface IModelConfigService {
 export interface ModelCapabilityContext {
   readonly modelConfigService: IModelConfigService;
   getExperimentalDynamicModelConfiguration(): boolean;
+  hasLatestFlashGAAccess?(): boolean;
+  hasLatestFlashLiteGAAccess?(): boolean;
+  getHasAccessToPreviewModel?(): boolean;
 }
 
 export const PREVIEW_GEMINI_MODEL = 'deepseek-v4-pro';
 export const PREVIEW_GEMINI_3_1_MODEL = 'deepseek-v4-pro';
 export const PREVIEW_GEMINI_3_1_CUSTOM_TOOLS_MODEL = 'deepseek-v4-pro';
+// TODO: set to none and const once the experiment for 3_5 flash rollut can be
+// cleaned up.
 export let PREVIEW_GEMINI_FLASH_MODEL = 'deepseek-v4-flash';
 export const DEFAULT_GEMINI_MODEL = 'deepseek-v4-pro';
-export let DEFAULT_GEMINI_FLASH_MODEL = 'deepseek-v4-flash';
-export const DEFAULT_GEMINI_3_5_FLASH_MODEL = 'deepseek-v4-flash';
-export const SECONDARY_GEMINI_3_5_FLASH_MODEL = 'deepseek-v4-flash';
+
+// Flash Tier: Base (stable GA) vs. Latest (experiment-gated GA)
+export const BASE_GEMINI_FLASH_MODEL = 'deepseek-v4-flash';
+export const LATEST_GEMINI_FLASH_MODEL = 'deepseek-v4-flash';
+export const LEGACY_CCPA_FLASH_MODEL = 'deepseek-v4-flash';
+
+// Backward-compatible aliases
+export const DEFAULT_GEMINI_3_5_FLASH_MODEL = BASE_GEMINI_FLASH_MODEL;
+export const SECONDARY_GEMINI_3_5_FLASH_MODEL = LEGACY_CCPA_FLASH_MODEL;
+
+// Flash Lite Tier: Base (stable GA) vs. Latest (experiment-gated GA)
+export const BASE_GEMINI_FLASH_LITE_MODEL = 'deepseek-v4-flash';
+export const LATEST_GEMINI_FLASH_LITE_MODEL = 'deepseek-v4-flash';
+
+// Runtime active defaults (mutated when experiment flags are evaluated)
+export let DEFAULT_GEMINI_FLASH_MODEL = BASE_GEMINI_FLASH_MODEL;
+export let DEFAULT_GEMINI_FLASH_LITE_MODEL = BASE_GEMINI_FLASH_LITE_MODEL;
 
 // Used to set default flash models based on access
 export function setFlashModels(preview: string, defaultFlash: string) {
   PREVIEW_GEMINI_FLASH_MODEL = preview;
   DEFAULT_GEMINI_FLASH_MODEL = defaultFlash;
 }
-export const DEFAULT_GEMINI_FLASH_LITE_MODEL = 'deepseek-v4-flash';
+export function setFlashLiteModel(defaultFlashLite: string) {
+  DEFAULT_GEMINI_FLASH_LITE_MODEL = defaultFlashLite;
+}
+
+/**
+ * Resets the mutated model constants to their baseline defaults.
+ * For use in test cleanup to prevent cross-test state leakage.
+ */
+export function resetModelsForTesting() {
+  PREVIEW_GEMINI_FLASH_MODEL = 'deepseek-v4-flash';
+  DEFAULT_GEMINI_FLASH_MODEL = BASE_GEMINI_FLASH_MODEL;
+  DEFAULT_GEMINI_FLASH_LITE_MODEL = BASE_GEMINI_FLASH_LITE_MODEL;
+}
+
 export const PREVIEW_GEMINI_FLASH_LITE_MODEL = 'none';
 
 export const DEEPSEEK_CHAT_MODEL = 'deepseek-v4-flash';
@@ -85,6 +119,11 @@ export const VALID_GEMINI_MODELS = new Set([
   DEFAULT_GEMINI_3_5_FLASH_MODEL,
   SECONDARY_GEMINI_3_5_FLASH_MODEL,
   DEFAULT_GEMINI_FLASH_LITE_MODEL,
+  BASE_GEMINI_FLASH_MODEL,
+  LATEST_GEMINI_FLASH_MODEL,
+  LEGACY_CCPA_FLASH_MODEL,
+  BASE_GEMINI_FLASH_LITE_MODEL,
+  LATEST_GEMINI_FLASH_LITE_MODEL,
 
   DEEPSEEK_CHAT_MODEL,
   DEEPSEEK_REASONER_MODEL,
@@ -92,6 +131,41 @@ export const VALID_GEMINI_MODELS = new Set([
   GEMMA_4_31B_IT_MODEL,
   GEMMA_4_26B_A4B_IT_MODEL,
 ]);
+
+export interface BackendMappingContext {
+  hasLatestFlashGAAccess?: () => boolean;
+  hasLatestFlashLiteGAAccess?: () => boolean;
+}
+
+/**
+ * Dynamically maps model IDs for outbound backend requests:
+ * - When LATEST_FLASH_GA_LAUNCHED is true: rewrites BASE_GEMINI_FLASH_MODEL ('gemini-3.5-flash')
+ *   and LEGACY_CCPA_FLASH_MODEL ('gemini-3-flash') -> LATEST_GEMINI_FLASH_MODEL ('gemini-3.8-flash').
+ * - When LATEST_FLASH_GA_LAUNCHED is false on Code Assist (CCPA): maps 'gemini-3.5-flash' -> 'gemini-3-flash'.
+ * - When LATEST_FLASH_LITE_GA_LAUNCHED is true: rewrites BASE_GEMINI_FLASH_LITE_MODEL ('gemini-3.1-flash-lite')
+ *   -> LATEST_GEMINI_FLASH_LITE_MODEL ('gemini-3.5-flash-lite').
+ */
+export function getBackendModelMappings(
+  context?: BackendMappingContext,
+  isCodeAssistBackend: boolean = true,
+): Record<string, string> {
+  const mappings: Record<string, string> = {};
+  const useLatestFlash = context?.hasLatestFlashGAAccess?.() ?? false;
+  const useLatestFlashLite = context?.hasLatestFlashLiteGAAccess?.() ?? false;
+
+  if (useLatestFlash) {
+    mappings[BASE_GEMINI_FLASH_MODEL] = LATEST_GEMINI_FLASH_MODEL;
+    mappings[LEGACY_CCPA_FLASH_MODEL] = LATEST_GEMINI_FLASH_MODEL;
+  } else if (isCodeAssistBackend) {
+    mappings[BASE_GEMINI_FLASH_MODEL] = LEGACY_CCPA_FLASH_MODEL;
+  }
+
+  if (useLatestFlashLite) {
+    mappings[BASE_GEMINI_FLASH_LITE_MODEL] = LATEST_GEMINI_FLASH_LITE_MODEL;
+  }
+
+  return mappings;
+}
 
 /** @deprecated Use GEMINI_MODEL_ALIAS_AUTO instead. */
 export const PREVIEW_GEMINI_MODEL_AUTO = 'auto-gemini-3';
@@ -112,7 +186,7 @@ export const DEFAULT_THINKING_MODE = 8192;
 export function getAutoModelDescription(
   hasAccessToPreview: boolean,
   useGemini3_1: boolean = false,
-  useGemini3_5Flash: boolean = false,
+  useLatestFlash: boolean = false,
 ) {
   const proModel = hasAccessToPreview
     ? useGemini3_1
@@ -120,8 +194,8 @@ export function getAutoModelDescription(
       : PREVIEW_GEMINI_MODEL
     : DEFAULT_GEMINI_MODEL;
   const flashModel = hasAccessToPreview
-    ? useGemini3_5Flash
-      ? DEFAULT_GEMINI_3_5_FLASH_MODEL
+    ? useLatestFlash
+      ? LATEST_GEMINI_FLASH_MODEL
       : PREVIEW_GEMINI_FLASH_MODEL
     : DEFAULT_GEMINI_FLASH_MODEL;
   return `Let Gemini CLI decide the best model for the task: ${getDisplayString(proModel)}, ${getDisplayString(flashModel)}`;
@@ -133,8 +207,11 @@ export function getAutoModelDescription(
  *
  * @param requestedModel The model alias or concrete model name requested by the user.
  * @param useGemini3_1 Whether to use Gemini 3.1 Pro Preview for auto/pro aliases.
- * @param useGemini3_5Flash Whether to use Gemini 3.5 Flash GA.
+ * @param useCustomToolModel Whether to use the custom tool model.
  * @param hasAccessToPreview Whether the user has access to preview models.
+ * @param config Optional config object for dynamic model configuration.
+ * @param useLatestFlash Whether to use the latest Flash GA model.
+ * @param useLatestFlashLite Whether to use the latest Flash Lite GA model.
  * @returns The resolved concrete model name.
  */
 export function resolveModel(
@@ -143,7 +220,8 @@ export function resolveModel(
   useCustomToolModel: boolean = false,
   hasAccessToPreview: boolean = true,
   config?: ModelCapabilityContext,
-  useGemini3_5Flash: boolean = false,
+  useLatestFlash: boolean = false,
+  useLatestFlashLite: boolean = false,
 ): string {
   // Defensive check against non-string inputs at runtime
   const normalizedModel = Array.isArray(requestedModel)
@@ -152,21 +230,31 @@ export function resolveModel(
       ? String(requestedModel ?? '').trim() || ''
       : requestedModel.trim() || '';
 
+  const effectiveUseLatestFlash =
+    useLatestFlash || (config?.hasLatestFlashGAAccess?.() ?? false);
+  const effectiveUseLatestFlashLite =
+    useLatestFlashLite || (config?.hasLatestFlashLiteGAAccess?.() ?? false);
+
   if (config?.getExperimentalDynamicModelConfiguration?.() === true) {
     const resolved = config.modelConfigService.resolveModelId(normalizedModel, {
       useGemini3_1,
       useCustomTools: useCustomToolModel,
       hasAccessToPreview,
-      useGemini3_5Flash,
+      useLatestFlash: effectiveUseLatestFlash,
+      useLatestFlashLite: effectiveUseLatestFlashLite,
     });
 
     if (!hasAccessToPreview && isPreviewModel(resolved, config)) {
       // Fallback for unknown preview models.
       if (resolved.includes('flash-lite')) {
-        return DEFAULT_GEMINI_FLASH_LITE_MODEL;
+        return effectiveUseLatestFlashLite
+          ? LATEST_GEMINI_FLASH_LITE_MODEL
+          : BASE_GEMINI_FLASH_LITE_MODEL;
       }
       if (resolved.includes('flash')) {
-        return DEFAULT_GEMINI_FLASH_MODEL;
+        return effectiveUseLatestFlash
+          ? LATEST_GEMINI_FLASH_MODEL
+          : BASE_GEMINI_FLASH_MODEL;
       }
       return DEFAULT_GEMINI_MODEL;
     }
@@ -200,13 +288,15 @@ export function resolveModel(
       break;
     }
     case GEMINI_MODEL_ALIAS_FLASH: {
-      resolved = useGemini3_5Flash
-        ? DEFAULT_GEMINI_FLASH_MODEL
+      resolved = effectiveUseLatestFlash
+        ? LATEST_GEMINI_FLASH_MODEL
         : PREVIEW_GEMINI_FLASH_MODEL;
       break;
     }
     case GEMINI_MODEL_ALIAS_FLASH_LITE: {
-      resolved = DEFAULT_GEMINI_FLASH_LITE_MODEL;
+      resolved = effectiveUseLatestFlashLite
+        ? LATEST_GEMINI_FLASH_LITE_MODEL
+        : BASE_GEMINI_FLASH_LITE_MODEL;
       break;
     }
     default: {
@@ -216,22 +306,30 @@ export function resolveModel(
   }
 
   if (resolved === 'none') {
-    return DEFAULT_GEMINI_FLASH_LITE_MODEL;
+    return effectiveUseLatestFlashLite
+      ? LATEST_GEMINI_FLASH_LITE_MODEL
+      : BASE_GEMINI_FLASH_LITE_MODEL;
   }
 
   if (
-    useGemini3_5Flash &&
-    isFlashModel(resolved) &&
+    effectiveUseLatestFlash &&
+    isPromotableFlashModel(resolved) &&
     normalizedModel !== PREVIEW_GEMINI_FLASH_MODEL
   ) {
-    return DEFAULT_GEMINI_FLASH_MODEL;
+    return LATEST_GEMINI_FLASH_MODEL;
+  }
+
+  if (effectiveUseLatestFlashLite && isPromotableFlashLiteModel(resolved)) {
+    return LATEST_GEMINI_FLASH_LITE_MODEL;
   }
 
   if (!hasAccessToPreview && isPreviewModel(resolved)) {
     // Downgrade to stable models if user lacks preview access.
     switch (resolved) {
       case PREVIEW_GEMINI_FLASH_MODEL:
-        return DEFAULT_GEMINI_FLASH_MODEL;
+        return effectiveUseLatestFlash
+          ? LATEST_GEMINI_FLASH_MODEL
+          : BASE_GEMINI_FLASH_MODEL;
       case PREVIEW_GEMINI_MODEL:
       case PREVIEW_GEMINI_3_1_MODEL:
       case PREVIEW_GEMINI_3_1_CUSTOM_TOOLS_MODEL:
@@ -239,10 +337,14 @@ export function resolveModel(
       default:
         // Fallback for unknown preview models, preserving original logic.
         if (resolved.includes('flash-lite')) {
-          return DEFAULT_GEMINI_FLASH_LITE_MODEL;
+          return effectiveUseLatestFlashLite
+            ? LATEST_GEMINI_FLASH_LITE_MODEL
+            : BASE_GEMINI_FLASH_LITE_MODEL;
         }
         if (resolved.includes('flash')) {
-          return DEFAULT_GEMINI_FLASH_MODEL;
+          return effectiveUseLatestFlash
+            ? LATEST_GEMINI_FLASH_MODEL
+            : BASE_GEMINI_FLASH_MODEL;
         }
         return DEFAULT_GEMINI_MODEL;
     }
@@ -251,14 +353,25 @@ export function resolveModel(
   return resolved;
 }
 
-function isFlashModel(model: string): boolean {
+function isPromotableFlashModel(model: string): boolean {
+  // Keep explicit versioned model IDs intact so callers can pin newer or older
+  // Flash models. Rollout remapping only applies to known aliases/backend IDs.
   return (
     model === DEFAULT_GEMINI_FLASH_MODEL ||
     model === PREVIEW_GEMINI_FLASH_MODEL ||
     model === DEFAULT_GEMINI_3_5_FLASH_MODEL ||
     model === SECONDARY_GEMINI_3_5_FLASH_MODEL ||
-    model === 'flash' ||
-    model.endsWith('flash')
+    model === GEMINI_MODEL_ALIAS_FLASH ||
+    model === BASE_GEMINI_FLASH_MODEL ||
+    model === LEGACY_CCPA_FLASH_MODEL
+  );
+}
+
+function isPromotableFlashLiteModel(model: string): boolean {
+  return (
+    model === DEFAULT_GEMINI_FLASH_LITE_MODEL ||
+    model === BASE_GEMINI_FLASH_LITE_MODEL ||
+    model === GEMINI_MODEL_ALIAS_FLASH_LITE
   );
 }
 
@@ -279,8 +392,16 @@ export function resolveClassifierModel(
   useCustomToolModel: boolean = false,
   hasAccessToPreview: boolean = true,
   config?: ModelCapabilityContext,
-  useGemini3_5Flash: boolean = false,
+  useLatestFlash: boolean = false,
+  useLatestFlashLite: boolean = false,
 ): string {
+  const effectiveUseLatestFlash =
+    useLatestFlash || (config?.hasLatestFlashGAAccess?.() ?? false);
+  const effectiveUseLatestFlashLite =
+    useLatestFlashLite || (config?.hasLatestFlashLiteGAAccess?.() ?? false);
+  const effectiveHasAccessToPreview =
+    hasAccessToPreview || (config?.getHasAccessToPreviewModel?.() ?? false);
+
   if (config?.getExperimentalDynamicModelConfiguration?.() === true) {
     return config.modelConfigService.resolveClassifierModelId(
       modelAlias,
@@ -288,8 +409,9 @@ export function resolveClassifierModel(
       {
         useGemini3_1,
         useCustomTools: useCustomToolModel,
-        hasAccessToPreview,
-        useGemini3_5Flash,
+        hasAccessToPreview: effectiveHasAccessToPreview,
+        useLatestFlash: effectiveUseLatestFlash,
+        useLatestFlashLite: effectiveUseLatestFlashLite,
       },
     );
   }
@@ -305,36 +427,53 @@ export function resolveClassifierModel(
       requestedModel === DEFAULT_GEMINI_MODEL_AUTO ||
       requestedModel === DEFAULT_GEMINI_MODEL
     ) {
-      return DEFAULT_GEMINI_FLASH_MODEL;
+      return effectiveUseLatestFlash
+        ? LATEST_GEMINI_FLASH_MODEL
+        : BASE_GEMINI_FLASH_MODEL;
     }
     if (
       requestedModel === PREVIEW_GEMINI_MODEL_AUTO ||
       requestedModel === PREVIEW_GEMINI_MODEL ||
       requestedModel === GEMINI_MODEL_ALIAS_AUTO
     ) {
-      if (useGemini3_5Flash) {
-        return DEFAULT_GEMINI_FLASH_MODEL;
+      if (effectiveUseLatestFlash) {
+        return LATEST_GEMINI_FLASH_MODEL;
       }
-      return hasAccessToPreview
+      return effectiveHasAccessToPreview
         ? PREVIEW_GEMINI_FLASH_MODEL
-        : DEFAULT_GEMINI_FLASH_MODEL;
+        : BASE_GEMINI_FLASH_MODEL;
     }
     return resolveModel(
       GEMINI_MODEL_ALIAS_FLASH,
       false,
       false,
-      hasAccessToPreview,
+      effectiveHasAccessToPreview,
       config,
-      useGemini3_5Flash,
+      effectiveUseLatestFlash,
+      effectiveUseLatestFlashLite,
     );
   }
+
+  if (modelAlias === GEMINI_MODEL_ALIAS_FLASH_LITE) {
+    return resolveModel(
+      GEMINI_MODEL_ALIAS_FLASH_LITE,
+      false,
+      false,
+      effectiveHasAccessToPreview,
+      config,
+      effectiveUseLatestFlash,
+      effectiveUseLatestFlashLite,
+    );
+  }
+
   return resolveModel(
     requestedModel,
     useGemini3_1,
     useCustomToolModel,
-    hasAccessToPreview,
+    effectiveHasAccessToPreview,
     config,
-    useGemini3_5Flash,
+    effectiveUseLatestFlash,
+    effectiveUseLatestFlashLite,
   );
 }
 
@@ -349,9 +488,19 @@ export function getDisplayString(
     }
   }
 
+  const useLatestFlash = config?.hasLatestFlashGAAccess?.() ?? false;
+  const useLatestFlashLite = config?.hasLatestFlashLiteGAAccess?.() ?? false;
+
   switch (model) {
-    case 'gemini-3-flash':
-      return DEFAULT_GEMINI_3_5_FLASH_MODEL;
+    case LEGACY_CCPA_FLASH_MODEL:
+    case BASE_GEMINI_FLASH_MODEL:
+      return useLatestFlash
+        ? LATEST_GEMINI_FLASH_MODEL
+        : BASE_GEMINI_FLASH_MODEL;
+    case BASE_GEMINI_FLASH_LITE_MODEL:
+      return useLatestFlashLite
+        ? LATEST_GEMINI_FLASH_LITE_MODEL
+        : BASE_GEMINI_FLASH_LITE_MODEL;
     case GEMINI_MODEL_ALIAS_AUTO:
       return 'Auto';
     case PREVIEW_GEMINI_MODEL_AUTO:
@@ -401,7 +550,6 @@ export function isPreviewModel(
     model === PREVIEW_GEMINI_3_1_CUSTOM_TOOLS_MODEL ||
     model === PREVIEW_GEMINI_FLASH_MODEL ||
     model === PREVIEW_GEMINI_MODEL_AUTO ||
-    model === GEMINI_MODEL_ALIAS_AUTO ||
     model === PREVIEW_GEMINI_FLASH_LITE_MODEL
   );
 }
@@ -437,10 +585,11 @@ export function isGemini3Model(
   if (config?.getExperimentalDynamicModelConfiguration?.() === true) {
     // Legacy behavior resolves the model first.
     const resolved = resolveModel(model, false, false, true, config);
-    return (
-      config.modelConfigService.getModelDefinition(resolved)?.family ===
-      'gemini-3'
-    );
+    const definition = config.modelConfigService.getModelDefinition(resolved);
+    if (definition?.family) {
+      return definition.family === 'gemini-3';
+    }
+    return /^gemini-3(\.|-|$)/.test(resolved);
   }
 
   const resolved = resolveModel(model);
@@ -451,12 +600,28 @@ export function isGemini3Model(
  * Checks if the model is a Gemini 2.x model.
  *
  * @param model The model name to check.
+ * @param config Optional config object for dynamic model configuration.
  * @returns True if the model is a Gemini-2.x model.
  */
-export function isGemini2Model(model: string): boolean {
+export function isGemini2Model(
+  model: string,
+  config?: ModelCapabilityContext,
+): boolean {
+  if (config?.getExperimentalDynamicModelConfiguration?.() === true) {
+    const resolved = resolveModel(model, false, false, true, config);
+    const definition = config.modelConfigService.getModelDefinition(resolved);
+    if (definition?.family) {
+      return (
+        definition.family === 'gemini-2' || definition.family === 'gemini-2.5'
+      );
+    }
+    return /^gemini-2(\.|-|$)/.test(resolved);
+  }
+
   // This is legacy behavior, will remove this when gemini 2 models are no
   // longer needed.
-  return /^gemini-2(\.|$)/.test(model);
+  const resolved = resolveModel(model);
+  return /^gemini-2(\.|-|$)/.test(resolved);
 }
 
 /**
@@ -525,13 +690,21 @@ export function supportsMultimodalFunctionResponse(
   model: string,
   config?: ModelCapabilityContext,
 ): boolean {
+  const hasAccessToPreview = config?.getHasAccessToPreviewModel?.() ?? true;
+  const resolved = resolveModel(
+    model,
+    false,
+    false,
+    hasAccessToPreview,
+    config,
+  );
   if (config?.getExperimentalDynamicModelConfiguration?.() === true) {
-    return (
-      config.modelConfigService.getModelDefinition(model)?.features
-        ?.multimodalToolUse === true
-    );
+    const definition = config.modelConfigService.getModelDefinition(resolved);
+    if (definition?.features?.multimodalToolUse !== undefined) {
+      return definition.features.multimodalToolUse;
+    }
   }
-  return model.startsWith('gemini-3-');
+  return /^gemini-3(\.|-|$)/.test(resolved);
 }
 
 /**

@@ -143,7 +143,17 @@ const saveCommand: SlashCommand = {
       const reasoningEffort = config?.getReasoningEffort?.();
       const searchReasoningEffort = config?.getSearchReasoningEffort?.();
       const model = config?.getModel?.();
-      await logger.saveCheckpoint({ history, authType, model, temperature, reasoningEffort, searchReasoningEffort }, tag);
+      await logger.saveCheckpoint(
+        {
+          history,
+          authType,
+          model,
+          temperature,
+          reasoningEffort,
+          searchReasoningEffort,
+        },
+        tag,
+      );
       return {
         type: 'message',
         messageType: 'info',
@@ -200,7 +210,10 @@ const resumeCheckpointCommand: SlashCommand = {
       config?.setReasoningEffort?.(checkpoint.reasoningEffort, false);
     }
     if (checkpoint.searchReasoningEffort) {
-      config?.setSearchReasoningEffort?.(checkpoint.searchReasoningEffort, false);
+      config?.setSearchReasoningEffort?.(
+        checkpoint.searchReasoningEffort,
+        false,
+      );
     }
     if (checkpoint.model) {
       config?.setModel?.(checkpoint.model, true);

@@ -1,8 +1,9 @@
 /**
  * @license
  * Copyright 2026 Google LLC
- * Copyright 2026 sluisr
  * SPDX-License-Identifier: Apache-2.0
+ *
+ * @license
  */
 
 import * as fsPromises from 'node:fs/promises';
@@ -64,7 +65,13 @@ Or specify a line number to insert code at:
     let suffix = '';
     let holeDescription = '';
 
-    const MARKERS = ['<FIM_HOLE>', '<FILL_HERE>', '// FIM', '/* FIM */', '# FIM'];
+    const MARKERS = [
+      '<FIM_HOLE>',
+      '<FILL_HERE>',
+      '// FIM',
+      '/* FIM */',
+      '# FIM',
+    ];
     let markerFound = '';
 
     for (const m of MARKERS) {
@@ -119,7 +126,7 @@ Or specify a line number to insert code at:
         body: JSON.stringify({
           model: 'deepseek-chat',
           prompt: prefix,
-          suffix: suffix,
+          suffix,
           temperature: config?.getTemperature?.() ?? 0.0,
           max_tokens: 4096,
         }),

@@ -1,8 +1,9 @@
 /**
  * @license
- * Copyright 2025 Google LLC
- * Copyright 2025 sluisr (DeepSeek adaptation)
+ * Copyright 2026 Google LLC
  * SPDX-License-Identifier: Apache-2.0
+ *
+ * @license
  */
 
 import fs from 'node:fs';
@@ -18,7 +19,7 @@ import type {
 } from '@google/genai';
 import type { ContentGenerator } from './contentGenerator.js';
 import type { UserTierId, GeminiUserTier } from '../code_assist/types.js';
-import { LlmRole } from '../telemetry/llmRole.js';
+import type { LlmRole } from '../telemetry/llmRole.js';
 import { debugLogger } from '../utils/debugLogger.js';
 import { getSudoPassword } from '../utils/askpass.js';
 
@@ -157,7 +158,9 @@ async function fetchWithRetry(
 
     attemptTimer = setTimeout(() => {
       attemptController.abort(
-        new Error(`Request attempt timed out after ${attemptTimeoutMs / 1000}s`),
+        new Error(
+          `Request attempt timed out after ${attemptTimeoutMs / 1000}s`,
+        ),
       );
     }, attemptTimeoutMs);
 
@@ -175,8 +178,7 @@ async function fetchWithRetry(
         attempt <= maxRetries &&
         !userSignal?.aborted
       ) {
-        const backoffMs =
-          Math.pow(2, attempt - 1) * 1000 + Math.random() * 500;
+        const backoffMs = Math.pow(2, attempt - 1) * 1000 + Math.random() * 500;
         debugLogger.warn(
           `[DeepSeek] Request to ${url} failed with status ${response.status}. Retrying in ${Math.round(backoffMs)}ms (attempt ${attempt}/${maxRetries})...`,
         );
@@ -203,8 +205,7 @@ async function fetchWithRetry(
           err.code === 'UND_ERR_BODY_TIMEOUT' ||
           err.code === 'UND_ERR_CONNECT_TIMEOUT')
       ) {
-        const backoffMs =
-          Math.pow(2, attempt - 1) * 1000 + Math.random() * 500;
+        const backoffMs = Math.pow(2, attempt - 1) * 1000 + Math.random() * 500;
         debugLogger.warn(
           `[DeepSeek] Network/timeout error on ${url}: ${err.message}. Retrying in ${Math.round(backoffMs)}ms (attempt ${attempt}/${maxRetries})...`,
         );
@@ -215,7 +216,6 @@ async function fetchWithRetry(
     }
   }
 }
-
 
 export class DeepSeekContentGenerator implements ContentGenerator {
   userTier?: UserTierId;
@@ -319,7 +319,7 @@ export class DeepSeekContentGenerator implements ContentGenerator {
 
     const hasCalls = Array.isArray(tool_calls) && tool_calls.length > 0;
     const calls = hasCalls
-      ? tool_calls!
+      ? tool_calls
           .map((tc: any) => ({
             name: tc.name || tc.function?.name,
             args:
@@ -439,8 +439,7 @@ export class DeepSeekContentGenerator implements ContentGenerator {
           const smuggledReasoning =
             parts
               .map((p: any) => p?.[REASONING_FIELD])
-              .find((v: unknown) => typeof v === 'string' && v) ||
-            undefined;
+              .find((v: unknown) => typeof v === 'string' && v) || undefined;
 
           const assistantText =
             textParts.map((p: any) => p.text).join('') || '';
@@ -688,14 +687,14 @@ export class DeepSeekContentGenerator implements ContentGenerator {
       body.max_tokens = request.config.maxOutputTokens;
     }
 
-    const pendingPrefix = (this.config as any)?.getAssistantPrefix?.();
+    const pendingPrefix = (this.config)?.getAssistantPrefix?.();
     if (pendingPrefix) {
       body.messages.push({
         role: 'assistant',
         content: pendingPrefix,
         prefix: true,
       });
-      (this.config as any)?.clearAssistantPrefix?.();
+      (this.config)?.clearAssistantPrefix?.();
     }
 
     return body;
@@ -892,15 +891,15 @@ export class DeepSeekContentGenerator implements ContentGenerator {
       ? 'https://api.deepseek.com/beta/chat/completions'
       : `${this.baseUrl}/chat/completions`;
 
-    debugLogger.debug(
-      `[DeepSeek] Sending request to ${endpointUrl}`,
-    );
+    debugLogger.debug(`[DeepSeek] Sending request to ${endpointUrl}`);
 
     debugAppend(
       `--- REQUEST AT ${new Date().toISOString()} ---\n${JSON.stringify(body, null, 2)}\n\n`,
     );
     const userSignal =
-      (request as any)?.config?.abortSignal || (request as any)?.abortSignal || (request as any)?.signal;
+      (request as any)?.config?.abortSignal ||
+      (request as any)?.abortSignal ||
+      (request as any)?.signal;
     const response = await fetchWithRetry(endpointUrl, {
       method: 'POST',
       headers: {
@@ -948,7 +947,9 @@ export class DeepSeekContentGenerator implements ContentGenerator {
       `--- STREAM REQUEST AT ${new Date().toISOString()} ---\n${JSON.stringify(body, null, 2)}\n\n`,
     );
     const streamUserSignal =
-      (request as any)?.config?.abortSignal || (request as any)?.abortSignal || (request as any)?.signal;
+      (request as any)?.config?.abortSignal ||
+      (request as any)?.abortSignal ||
+      (request as any)?.signal;
     const response = await fetchWithRetry(streamEndpointUrl, {
       method: 'POST',
       headers: {
@@ -981,7 +982,9 @@ export class DeepSeekContentGenerator implements ContentGenerator {
       if (streamUserSignal.aborted) {
         onStreamAbort();
       } else {
-        streamUserSignal.addEventListener('abort', onStreamAbort, { once: true });
+        streamUserSignal.addEventListener('abort', onStreamAbort, {
+          once: true,
+        });
       }
     }
 
@@ -1019,10 +1022,7 @@ export class DeepSeekContentGenerator implements ContentGenerator {
 
           let readResult: ReadableStreamReadResult<Uint8Array>;
           try {
-            readResult = await Promise.race([
-              reader!.read(),
-              timeoutPromise,
-            ]);
+            readResult = await Promise.race([reader!.read(), timeoutPromise]);
           } finally {
             if (timeoutHandle) clearTimeout(timeoutHandle);
           }
@@ -1061,7 +1061,8 @@ export class DeepSeekContentGenerator implements ContentGenerator {
                       promptTokenCount: json.usage.prompt_tokens,
                       candidatesTokenCount: json.usage.completion_tokens,
                       totalTokenCount: json.usage.total_tokens,
-                      cachedContentTokenCount: json.usage.prompt_cache_hit_tokens,
+                      cachedContentTokenCount:
+                        json.usage.prompt_cache_hit_tokens,
                     },
                   } as unknown as GenerateContentResponse;
                 }
@@ -1143,7 +1144,9 @@ export class DeepSeekContentGenerator implements ContentGenerator {
 
                 if (hasToolCalls) {
                   let firstFnCall = true;
-                  for (const idx of Object.keys(toolCallAcc).map(Number).sort()) {
+                  for (const idx of Object.keys(toolCallAcc)
+                    .map(Number)
+                    .sort()) {
                     const tc = toolCallAcc[idx];
                     let args = {};
                     try {
@@ -1184,7 +1187,8 @@ export class DeepSeekContentGenerator implements ContentGenerator {
                     ? {
                         usageMetadata: {
                           promptTokenCount: usageToInclude.prompt_tokens,
-                          candidatesTokenCount: usageToInclude.completion_tokens,
+                          candidatesTokenCount:
+                            usageToInclude.completion_tokens,
                           totalTokenCount: usageToInclude.total_tokens,
                           cachedContentTokenCount:
                             usageToInclude.prompt_cache_hit_tokens,
@@ -1215,7 +1219,10 @@ export class DeepSeekContentGenerator implements ContentGenerator {
                         }))
                     : undefined;
 
-                  const messageKey = self.getMessageKey(fullText, fnCallsForKey);
+                  const messageKey = self.getMessageKey(
+                    fullText,
+                    fnCallsForKey,
+                  );
                   debugAppend(
                     `[CACHE SAVE STREAM] Saving for: ${fullText.substring(0, 30)}... (Key: ${messageKey.substring(0, 50)})\n`,
                   );
@@ -1294,8 +1301,7 @@ export class DeepSeekContentGenerator implements ContentGenerator {
                 }
               : {}),
             modelVersion:
-              body.model?.includes('reasoner') ||
-              body.model?.includes('pro')
+              body.model?.includes('reasoner') || body.model?.includes('pro')
                 ? 'deepseek-v4-pro'
                 : 'deepseek-v4-flash',
           };

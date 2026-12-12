@@ -40,6 +40,10 @@ import { ActivateSkillTool } from '../tools/activate-skill.js';
 import { EditTool } from '../tools/edit.js';
 import { ApplyPatchTool } from '../tools/apply-patch.js';
 import { ShellTool } from '../tools/shell.js';
+import {
+  resetAcknowledgedUntrustedFlags,
+  resetModifiedBuildFiles,
+} from '../utils/untrustedContextTracker.js';
 import { WriteFileTool } from '../tools/write-file.js';
 import { WebFetchTool } from '../tools/web-fetch.js';
 import {
@@ -90,10 +94,16 @@ import {
   PREVIEW_GEMINI_FLASH_MODEL,
   resolveModel,
   setFlashModels,
+  BASE_GEMINI_FLASH_MODEL,
+  LATEST_GEMINI_FLASH_MODEL,
+  LEGACY_CCPA_FLASH_MODEL,
+  BASE_GEMINI_FLASH_LITE_MODEL,
+  LATEST_GEMINI_FLASH_LITE_MODEL,
+  setFlashLiteModel,
 } from './models.js';
 import { shouldAttemptBrowserLaunch } from '../utils/browser.js';
 import type { MCPOAuthConfig } from '../mcp/oauth-provider.js';
-import { ideContextStore } from '../ide/ideContext.js';
+import { checkPathTrust } from '../utils/trust.js';
 import { WriteTodosTool } from '../tools/write-todos.js';
 import {
   StandardFileSystemService,
@@ -219,6 +229,7 @@ export interface TelemetrySettings {
   target?: TelemetryTarget;
   otlpEndpoint?: string;
   otlpProtocol?: 'grpc' | 'http';
+  otlpHeaders?: Record<string, string>;
   logPrompts?: boolean;
   outfile?: string;
   useCollector?: boolean;
@@ -644,6 +655,7 @@ export interface ConfigParameters {
   model: string;
   disableLoopDetection?: boolean;
   maxSessionTurns?: number;
+  requestTimeoutMs?: number;
   acpMode?: boolean;
   listSessions?: boolean;
   deleteSession?: string;
@@ -752,7 +764,11 @@ export interface ConfigParameters {
 }
 
 export class Config implements McpContext, AgentLoopContext {
-  private _toolRegistry!: ToolRegistry;
+  readonly config: Config = this;
+  promptId: string;
+  toolRegistry!: ToolRegistry;
+  promptRegistry!: PromptRegistry;
+  resourceRegistry!: ResourceRegistry;
   private mcpClientManager?: McpClientManager;
   private readonly a2aClientManager?: A2AClientManager;
   private allowedMcpServers: string[];
@@ -760,8 +776,6 @@ export class Config implements McpContext, AgentLoopContext {
   private allowedEnvironmentVariables: string[];
   private blockedEnvironmentVariables: string[];
   private readonly enableEnvironmentVariableRedaction: boolean;
-  private _promptRegistry!: PromptRegistry;
-  private _resourceRegistry!: ResourceRegistry;
   private agentRegistry!: AgentRegistry;
   private readonly acknowledgedAgentsService: AcknowledgedAgentsService;
   private skillManager!: SkillManager;
@@ -807,8 +821,8 @@ export class Config implements McpContext, AgentLoopContext {
   private readonly accessibility: AccessibilitySettings;
   private readonly telemetrySettings: TelemetrySettings;
   private readonly usageStatisticsEnabled: boolean;
-  private _geminiClient!: GeminiClient;
-  private _sandboxManager: SandboxManager;
+  geminiClient!: GeminiClient;
+  sandboxManager: SandboxManager;
   private readonly _sandboxPolicyManager: SandboxPolicyManager;
   private baseLlmClient!: BaseLlmClient;
   private localLiteRtLmClient?: LocalLiteRtLmClient;
@@ -841,6 +855,7 @@ export class Config implements McpContext, AgentLoopContext {
   private _activeModel: string;
   private fallbackOverrides = new Map<string, string>();
   private readonly maxSessionTurns: number;
+  private readonly requestTimeoutMs: number | undefined;
   private readonly listSessions: boolean;
   private readonly deleteSession: string | undefined;
   private readonly listExtensions: boolean;
@@ -913,7 +928,7 @@ export class Config implements McpContext, AgentLoopContext {
   private readonly eventEmitter?: EventEmitter;
   private readonly useWriteTodos: boolean;
   private readonly workspacePoliciesDir: string | undefined;
-  private readonly _messageBus: MessageBus;
+  readonly messageBus: MessageBus;
   private readonly policyEngine: PolicyEngine;
   private policyUpdateConfirmationRequest:
     | PolicyUpdateConfirmationRequest
@@ -991,6 +1006,7 @@ export class Config implements McpContext, AgentLoopContext {
 
   constructor(params: ConfigParameters) {
     this._sessionId = params.sessionId;
+    this.promptId = params.sessionId;
     this.clientName = params.clientName;
     this._clientVersion = params.clientVersion ?? 'unknown';
     this.approvedPlanPath = undefined;
@@ -1031,7 +1047,7 @@ export class Config implements McpContext, AgentLoopContext {
       params.policyEngineConfig?.approvalMode ??
       'default';
 
-    this._sandboxManager = createSandboxManager(
+    this.sandboxManager = createSandboxManager(
       this.sandbox,
       {
         workspace: this.targetDir,
@@ -1046,11 +1062,11 @@ export class Config implements McpContext, AgentLoopContext {
     );
 
     if (
-      !(this._sandboxManager instanceof NoopSandboxManager) &&
+      !(this.sandboxManager instanceof NoopSandboxManager) &&
       this.sandbox?.enabled
     ) {
       this.fileSystemService = new SandboxedFileSystemService(
-        this._sandboxManager,
+        this.sandboxManager,
         params.targetDir,
       );
     } else {
@@ -1090,6 +1106,7 @@ export class Config implements McpContext, AgentLoopContext {
       target: params.telemetry?.target ?? DEFAULT_TELEMETRY_TARGET,
       otlpEndpoint: params.telemetry?.otlpEndpoint ?? DEFAULT_OTLP_ENDPOINT,
       otlpProtocol: params.telemetry?.otlpProtocol,
+      otlpHeaders: params.telemetry?.otlpHeaders,
       logPrompts: params.telemetry?.logPrompts ?? true,
       outfile: params.telemetry?.outfile,
       useCollector: params.telemetry?.useCollector,
@@ -1242,6 +1259,7 @@ export class Config implements McpContext, AgentLoopContext {
     );
     ExecutionLifecycleService.setInjectionService(this.injectionService);
     this.maxSessionTurns = params.maxSessionTurns ?? -1;
+    this.requestTimeoutMs = params.requestTimeoutMs;
     this.acpMode = params.acpMode ?? false;
     this.listSessions = params.listSessions ?? false;
     this.deleteSession = params.deleteSession;
@@ -1284,7 +1302,7 @@ export class Config implements McpContext, AgentLoopContext {
       showColor: params.shellExecutionConfig?.showColor ?? false,
       pager: params.shellExecutionConfig?.pager ?? 'cat',
       sanitizationConfig: this.sanitizationConfig,
-      sandboxManager: this._sandboxManager,
+      sandboxManager: this.sandboxManager,
       sandboxConfig: this.sandbox,
       backgroundCompletionBehavior: this.shellBackgroundCompletionBehavior,
     };
@@ -1340,7 +1358,8 @@ export class Config implements McpContext, AgentLoopContext {
         ...params.policyEngineConfig,
         approvalMode: engineApprovalMode,
         disableAlwaysAllow: this.disableAlwaysAllow,
-        sandboxManager: this._sandboxManager,
+        sandboxManager: this.sandboxManager,
+        isTrustedFolder: () => this.isTrustedFolder(),
       },
       checkerRunner,
     );
@@ -1351,7 +1370,7 @@ export class Config implements McpContext, AgentLoopContext {
       ConsecaSafetyChecker.getInstance().setContext(this);
     }
 
-    this._messageBus = new MessageBus(this.policyEngine, this.debugMode);
+    this.messageBus = new MessageBus(this.policyEngine, this.debugMode);
     this.acknowledgedAgentsService = new AcknowledgedAgentsService();
     this.skillManager = new SkillManager();
     this.outputSettings = {
@@ -1409,6 +1428,11 @@ export class Config implements McpContext, AgentLoopContext {
       initializeTelemetry(this);
     }
 
+    const initialRequestTimeoutMs = this.getRequestTimeoutMs();
+    if (initialRequestTimeoutMs !== undefined) {
+      updateGlobalFetchTimeouts(initialRequestTimeoutMs);
+    }
+
     const proxy = this.getProxy();
     if (proxy) {
       try {
@@ -1421,13 +1445,9 @@ export class Config implements McpContext, AgentLoopContext {
         );
       }
     }
-    this._geminiClient = new GeminiClient(this);
+    this.geminiClient = new GeminiClient(this);
     this.a2aClientManager = new A2AClientManager(this);
     this.modelRouterService = new ModelRouterService(this);
-  }
-
-  get config(): Config {
-    return this;
   }
 
   isInitialized(): boolean {
@@ -1494,15 +1514,15 @@ export class Config implements McpContext, AgentLoopContext {
     if (this.getCheckpointingEnabled()) {
       await this.getGitService();
     }
-    this._promptRegistry = new PromptRegistry();
-    this._resourceRegistry = new ResourceRegistry();
+    this.promptRegistry = new PromptRegistry();
+    this.resourceRegistry = new ResourceRegistry();
 
     this.agentRegistry = new AgentRegistry(this);
     await this.agentRegistry.initialize();
 
     coreEvents.on(CoreEvent.AgentsRefreshed, this.onAgentsRefreshed);
 
-    this._toolRegistry = await this.createToolRegistry();
+    this.toolRegistry = await this.createToolRegistry();
     discoverToolsHandle?.end();
     this.mcpClientManager = new McpClientManager(
       this.clientVersion,
@@ -1510,7 +1530,7 @@ export class Config implements McpContext, AgentLoopContext {
       this.eventEmitter,
     );
     this.mcpClientManager.setMainRegistries({
-      toolRegistry: this._toolRegistry,
+      toolRegistry: this.toolRegistry,
       promptRegistry: this.promptRegistry,
       resourceRegistry: this.resourceRegistry,
     });
@@ -1560,7 +1580,7 @@ export class Config implements McpContext, AgentLoopContext {
     this.memoryContextManager = new MemoryContextManager(this);
     await this.memoryContextManager.refresh();
 
-    await this._geminiClient.initialize();
+    await this.geminiClient.initialize();
     this.initialized = true;
   }
 
@@ -1586,7 +1606,7 @@ export class Config implements McpContext, AgentLoopContext {
       authMethod !== AuthType.USE_GEMINI
     ) {
       // Restore the conversation history to the new client
-      this._geminiClient.stripThoughtsFromHistory();
+      this.geminiClient.stripThoughtsFromHistory();
     }
 
     // Reset availability status when switching auth (e.g. from limited key to OAuth)
@@ -1737,48 +1757,41 @@ export class Config implements McpContext, AgentLoopContext {
     return this.localLiteRtLmClient;
   }
 
-  get promptId(): string {
-    return this._sessionId;
+  /** @internal Backing field alias for backwards-compatibility */
+  get _toolRegistry(): ToolRegistry {
+    return this.toolRegistry;
+  }
+  set _toolRegistry(value: ToolRegistry) {
+    this.toolRegistry = value;
   }
 
-  /**
-   * @deprecated Do not access directly on Config.
-   * Use the injected AgentLoopContext instead.
-   */
-  get toolRegistry(): ToolRegistry {
-    return this._toolRegistry;
+  /** @internal Backing field alias for backwards-compatibility */
+  get _promptRegistry(): PromptRegistry {
+    return this.promptRegistry;
+  }
+  set _promptRegistry(registry: PromptRegistry) {
+    this.promptRegistry = registry;
   }
 
-  /**
-   * @deprecated Do not access directly on Config.
-   * Use the injected AgentLoopContext instead.
-   */
-  get promptRegistry(): PromptRegistry {
-    return this._promptRegistry;
+  /** @internal Backing field alias for backwards-compatibility */
+  get _resourceRegistry(): ResourceRegistry {
+    return this.resourceRegistry;
+  }
+  set _resourceRegistry(registry: ResourceRegistry) {
+    this.resourceRegistry = registry;
   }
 
-  /**
-   * @deprecated Do not access directly on Config.
-   * Use the injected AgentLoopContext instead.
-   */
-  get resourceRegistry(): ResourceRegistry {
-    return this._resourceRegistry;
+  /** @internal Backing field alias for backwards-compatibility */
+  get _messageBus(): MessageBus {
+    return this.messageBus;
   }
 
-  /**
-   * @deprecated Do not access directly on Config.
-   * Use the injected AgentLoopContext instead.
-   */
-  get messageBus(): MessageBus {
-    return this._messageBus;
+  /** @internal Backing field alias for backwards-compatibility */
+  get _geminiClient(): GeminiClient {
+    return this.geminiClient;
   }
-
-  /**
-   * @deprecated Do not access directly on Config.
-   * Use the injected AgentLoopContext instead.
-   */
-  get geminiClient(): GeminiClient {
-    return this._geminiClient;
+  set _geminiClient(client: GeminiClient) {
+    this.geminiClient = client;
   }
 
   private async getSandboxForbiddenPaths(): Promise<string[]> {
@@ -1795,7 +1808,7 @@ export class Config implements McpContext, AgentLoopContext {
   }
 
   private refreshSandboxManager(): void {
-    this._sandboxManager = createSandboxManager(
+    this.sandboxManager = createSandboxManager(
       this.sandbox,
       {
         workspace: this.targetDir,
@@ -1808,15 +1821,19 @@ export class Config implements McpContext, AgentLoopContext {
       },
       this.getApprovalMode(),
     );
-    this.shellExecutionConfig.sandboxManager = this._sandboxManager;
+    this.shellExecutionConfig.sandboxManager = this.sandboxManager;
   }
 
   get sandboxPolicyManager() {
     return this._sandboxPolicyManager;
   }
 
-  get sandboxManager(): SandboxManager {
-    return this._sandboxManager;
+  /** @internal Backing field alias for backwards-compatibility */
+  get _sandboxManager(): SandboxManager {
+    return this.sandboxManager;
+  }
+  set _sandboxManager(manager: SandboxManager) {
+    this.sandboxManager = manager;
   }
 
   getSessionId(): string {
@@ -1837,6 +1854,7 @@ export class Config implements McpContext, AgentLoopContext {
       : undefined;
 
     this._sessionId = sessionId;
+    this.promptId = sessionId;
     this.storage.setSessionId(sessionId);
     this.trackerService = undefined;
     this.fallbackOverrides.clear();
@@ -1844,6 +1862,8 @@ export class Config implements McpContext, AgentLoopContext {
     this.approvedPlanPath = undefined;
     this.topicState.reset();
     this.skillManager.reset();
+    resetModifiedBuildFiles(this);
+    resetAcknowledgedUntrustedFlags(this);
     this.latestApiRequest = undefined;
     this.lastModeSwitchTime = performance.now();
     this.compressionTruncationCounter = 0;
@@ -1866,6 +1886,7 @@ export class Config implements McpContext, AgentLoopContext {
 
   rotateSessionId(sessionId: string): void {
     this._sessionId = sessionId;
+    this.promptId = sessionId;
   }
 
   resetNewSessionState(sessionId: string): void {
@@ -1922,7 +1943,10 @@ export class Config implements McpContext, AgentLoopContext {
 
   private _temperature: number = (() => {
     try {
-      const stateDir = path.join(process.env['HOME'] || (process.env['USERPROFILE'] ?? '') || '/tmp', '.deepseek');
+      const stateDir = path.join(
+        process.env['HOME'] || (process.env['USERPROFILE'] ?? '') || '/tmp',
+        '.deepseek',
+      );
       const file = path.join(stateDir, 'flash_settings.json');
       if (fs.existsSync(file)) {
         const data = JSON.parse(fs.readFileSync(file, 'utf-8'));
@@ -1945,11 +1969,18 @@ export class Config implements McpContext, AgentLoopContext {
 
   private _reasoningEffort: 'low' | 'medium' | 'high' = (() => {
     try {
-      const stateDir = path.join(process.env['HOME'] || (process.env['USERPROFILE'] ?? '') || '/tmp', '.deepseek');
+      const stateDir = path.join(
+        process.env['HOME'] || (process.env['USERPROFILE'] ?? '') || '/tmp',
+        '.deepseek',
+      );
       const file = path.join(stateDir, 'flash_settings.json');
       if (fs.existsSync(file)) {
         const data = JSON.parse(fs.readFileSync(file, 'utf-8'));
-        if (data.reasoningEffort === 'low' || data.reasoningEffort === 'medium' || data.reasoningEffort === 'high') {
+        if (
+          data.reasoningEffort === 'low' ||
+          data.reasoningEffort === 'medium' ||
+          data.reasoningEffort === 'high'
+        ) {
           return data.reasoningEffort;
         }
       }
@@ -1961,7 +1992,10 @@ export class Config implements McpContext, AgentLoopContext {
     return this._reasoningEffort;
   }
 
-  setReasoningEffort(effort: 'low' | 'medium' | 'high', persist: boolean = false): void {
+  setReasoningEffort(
+    effort: 'low' | 'medium' | 'high',
+    persist: boolean = false,
+  ): void {
     this._reasoningEffort = effort;
     if (persist) {
       this.saveFlashSettings(true);
@@ -1970,11 +2004,18 @@ export class Config implements McpContext, AgentLoopContext {
 
   private _searchReasoningEffort: 'low' | 'medium' | 'high' = (() => {
     try {
-      const stateDir = path.join(process.env['HOME'] || (process.env['USERPROFILE'] ?? '') || '/tmp', '.deepseek');
+      const stateDir = path.join(
+        process.env['HOME'] || (process.env['USERPROFILE'] ?? '') || '/tmp',
+        '.deepseek',
+      );
       const file = path.join(stateDir, 'flash_settings.json');
       if (fs.existsSync(file)) {
         const data = JSON.parse(fs.readFileSync(file, 'utf-8'));
-        if (data.searchReasoningEffort === 'low' || data.searchReasoningEffort === 'medium' || data.searchReasoningEffort === 'high') {
+        if (
+          data.searchReasoningEffort === 'low' ||
+          data.searchReasoningEffort === 'medium' ||
+          data.searchReasoningEffort === 'high'
+        ) {
           return data.searchReasoningEffort;
         }
       }
@@ -1986,7 +2027,10 @@ export class Config implements McpContext, AgentLoopContext {
     return this._searchReasoningEffort;
   }
 
-  setSearchReasoningEffort(effort: 'low' | 'medium' | 'high', persist: boolean = false): void {
+  setSearchReasoningEffort(
+    effort: 'low' | 'medium' | 'high',
+    persist: boolean = false,
+  ): void {
     this._searchReasoningEffort = effort;
     if (persist) {
       this.saveFlashSettings(true);
@@ -1995,26 +2039,45 @@ export class Config implements McpContext, AgentLoopContext {
 
   saveFlashSettings(persist: boolean): void {
     try {
-      const stateDir = path.join(process.env['HOME'] || (process.env['USERPROFILE'] ?? '') || '/tmp', '.deepseek');
+      const stateDir = path.join(
+        process.env['HOME'] || (process.env['USERPROFILE'] ?? '') || '/tmp',
+        '.deepseek',
+      );
       const file = path.join(stateDir, 'flash_settings.json');
       if (persist) {
         fs.mkdirSync(stateDir, { recursive: true });
-        fs.writeFileSync(file, JSON.stringify({
-          temperature: this._temperature,
-          reasoningEffort: this._reasoningEffort,
-          searchReasoningEffort: this._searchReasoningEffort,
-        }, null, 2), 'utf-8');
+        fs.writeFileSync(
+          file,
+          JSON.stringify(
+            {
+              temperature: this._temperature,
+              reasoningEffort: this._reasoningEffort,
+              searchReasoningEffort: this._searchReasoningEffort,
+            },
+            null,
+            2,
+          ),
+          'utf-8',
+        );
       }
     } catch {}
   }
 
   private _proReasoningEffort: 'low' | 'medium' | 'high' | 'max' = (() => {
     try {
-      const stateDir = path.join(process.env['HOME'] || (process.env['USERPROFILE'] ?? '') || '/tmp', '.deepseek');
+      const stateDir = path.join(
+        process.env['HOME'] || (process.env['USERPROFILE'] ?? '') || '/tmp',
+        '.deepseek',
+      );
       const file = path.join(stateDir, 'pro_settings.json');
       if (fs.existsSync(file)) {
         const data = JSON.parse(fs.readFileSync(file, 'utf-8'));
-        if (data.reasoningEffort === 'low' || data.reasoningEffort === 'medium' || data.reasoningEffort === 'high' || data.reasoningEffort === 'max') {
+        if (
+          data.reasoningEffort === 'low' ||
+          data.reasoningEffort === 'medium' ||
+          data.reasoningEffort === 'high' ||
+          data.reasoningEffort === 'max'
+        ) {
           return data.reasoningEffort;
         }
       }
@@ -2026,32 +2089,47 @@ export class Config implements McpContext, AgentLoopContext {
     return this._proReasoningEffort;
   }
 
-  setProReasoningEffort(effort: 'low' | 'medium' | 'high' | 'max', persist: boolean = false): void {
+  setProReasoningEffort(
+    effort: 'low' | 'medium' | 'high' | 'max',
+    persist: boolean = false,
+  ): void {
     this._proReasoningEffort = effort;
     if (persist) {
       this.saveProSettings(true);
     }
   }
 
-  private _proSearchReasoningEffort: 'low' | 'medium' | 'high' | 'max' = (() => {
-    try {
-      const stateDir = path.join(process.env['HOME'] || (process.env['USERPROFILE'] ?? '') || '/tmp', '.deepseek');
-      const file = path.join(stateDir, 'pro_settings.json');
-      if (fs.existsSync(file)) {
-        const data = JSON.parse(fs.readFileSync(file, 'utf-8'));
-        if (data.searchReasoningEffort === 'low' || data.searchReasoningEffort === 'medium' || data.searchReasoningEffort === 'high' || data.searchReasoningEffort === 'max') {
-          return data.searchReasoningEffort;
+  private _proSearchReasoningEffort: 'low' | 'medium' | 'high' | 'max' =
+    (() => {
+      try {
+        const stateDir = path.join(
+          process.env['HOME'] || (process.env['USERPROFILE'] ?? '') || '/tmp',
+          '.deepseek',
+        );
+        const file = path.join(stateDir, 'pro_settings.json');
+        if (fs.existsSync(file)) {
+          const data = JSON.parse(fs.readFileSync(file, 'utf-8'));
+          if (
+            data.searchReasoningEffort === 'low' ||
+            data.searchReasoningEffort === 'medium' ||
+            data.searchReasoningEffort === 'high' ||
+            data.searchReasoningEffort === 'max'
+          ) {
+            return data.searchReasoningEffort;
+          }
         }
-      }
-    } catch {}
-    return 'high';
-  })();
+      } catch {}
+      return 'high';
+    })();
 
   getProSearchReasoningEffort(): 'low' | 'medium' | 'high' | 'max' {
     return this._proSearchReasoningEffort;
   }
 
-  setProSearchReasoningEffort(effort: 'low' | 'medium' | 'high' | 'max', persist: boolean = false): void {
+  setProSearchReasoningEffort(
+    effort: 'low' | 'medium' | 'high' | 'max',
+    persist: boolean = false,
+  ): void {
     this._proSearchReasoningEffort = effort;
     if (persist) {
       this.saveProSettings(true);
@@ -2060,14 +2138,25 @@ export class Config implements McpContext, AgentLoopContext {
 
   saveProSettings(persist: boolean): void {
     try {
-      const stateDir = path.join(process.env['HOME'] || (process.env['USERPROFILE'] ?? '') || '/tmp', '.deepseek');
+      const stateDir = path.join(
+        process.env['HOME'] || (process.env['USERPROFILE'] ?? '') || '/tmp',
+        '.deepseek',
+      );
       const file = path.join(stateDir, 'pro_settings.json');
       if (persist) {
         fs.mkdirSync(stateDir, { recursive: true });
-        fs.writeFileSync(file, JSON.stringify({
-          reasoningEffort: this._proReasoningEffort,
-          searchReasoningEffort: this._proSearchReasoningEffort,
-        }, null, 2), 'utf-8');
+        fs.writeFileSync(
+          file,
+          JSON.stringify(
+            {
+              reasoningEffort: this._proReasoningEffort,
+              searchReasoningEffort: this._proSearchReasoningEffort,
+            },
+            null,
+            2,
+          ),
+          'utf-8',
+        );
       }
     } catch {}
   }
@@ -2107,6 +2196,9 @@ export class Config implements McpContext, AgentLoopContext {
   }
 
   activateFallbackMode(model: string, failedModel?: string): void {
+    debugLogger.log(
+      `Model fallback activated: switching from ${failedModel ?? 'unknown'} to ${model}`,
+    );
     if (this.getActiveModel() !== model) {
       this.setModel(model, true);
     }
@@ -2168,6 +2260,7 @@ export class Config implements McpContext, AgentLoopContext {
 
   resetTurn(): void {
     this.modelAvailabilityService.resetTurn();
+    this._activeModel = this.model;
   }
 
   /** Resets billing state (overageStrategy, creditsNotificationShown) once per user prompt. */
@@ -2231,7 +2324,8 @@ export class Config implements McpContext, AgentLoopContext {
       this.getUseCustomToolModelSync(),
       this.getHasAccessToPreviewModel(),
       this,
-      this.hasGemini35FlashGAAccess(),
+      this.hasLatestFlashGAAccess(),
+      this.hasLatestFlashLiteGAAccess(),
     );
 
     const isPreview = isPreviewModel(primaryModel, this);
@@ -2271,7 +2365,8 @@ export class Config implements McpContext, AgentLoopContext {
       this.getUseCustomToolModelSync(),
       this.getHasAccessToPreviewModel(),
       this,
-      this.hasGemini35FlashGAAccess(),
+      this.hasLatestFlashGAAccess(),
+      this.hasLatestFlashLiteGAAccess(),
     );
     return this.modelQuotas.get(primaryModel)?.remaining;
   }
@@ -2287,7 +2382,8 @@ export class Config implements McpContext, AgentLoopContext {
       this.getUseCustomToolModelSync(),
       this.getHasAccessToPreviewModel(),
       this,
-      this.hasGemini35FlashGAAccess(),
+      this.hasLatestFlashGAAccess(),
+      this.hasLatestFlashLiteGAAccess(),
     );
     return this.modelQuotas.get(primaryModel)?.limit;
   }
@@ -2303,7 +2399,8 @@ export class Config implements McpContext, AgentLoopContext {
       this.getUseCustomToolModelSync(),
       this.getHasAccessToPreviewModel(),
       this,
-      this.hasGemini35FlashGAAccess(),
+      this.hasLatestFlashGAAccess(),
+      this.hasLatestFlashLiteGAAccess(),
     );
     return this.modelQuotas.get(primaryModel)?.resetTime;
   }
@@ -2428,7 +2525,7 @@ export class Config implements McpContext, AgentLoopContext {
   }
 
   getPromptRegistry(): PromptRegistry {
-    return this._promptRegistry;
+    return this.promptRegistry;
   }
 
   getSkillManager(): SkillManager {
@@ -2436,7 +2533,7 @@ export class Config implements McpContext, AgentLoopContext {
   }
 
   getResourceRegistry(): ResourceRegistry {
-    return this._resourceRegistry;
+    return this.resourceRegistry;
   }
 
   getDebugMode(): boolean {
@@ -2486,6 +2583,24 @@ export class Config implements McpContext, AgentLoopContext {
             continue;
           }
 
+          let modelId = bucket.modelId;
+          if (
+            modelId === LEGACY_CCPA_FLASH_MODEL ||
+            modelId === BASE_GEMINI_FLASH_MODEL ||
+            modelId === LATEST_GEMINI_FLASH_MODEL
+          ) {
+            modelId = this.hasLatestFlashGAAccess()
+              ? LATEST_GEMINI_FLASH_MODEL
+              : BASE_GEMINI_FLASH_MODEL;
+          } else if (
+            modelId === BASE_GEMINI_FLASH_LITE_MODEL ||
+            modelId === LATEST_GEMINI_FLASH_LITE_MODEL
+          ) {
+            modelId = this.hasLatestFlashLiteGAAccess()
+              ? LATEST_GEMINI_FLASH_LITE_MODEL
+              : BASE_GEMINI_FLASH_LITE_MODEL;
+          }
+
           let remaining: number;
           let limit: number;
 
@@ -2494,7 +2609,7 @@ export class Config implements McpContext, AgentLoopContext {
             limit =
               bucket.remainingFraction > 0
                 ? Math.round(remaining / bucket.remainingFraction)
-                : (this.modelQuotas.get(bucket.modelId)?.limit ?? 0);
+                : (this.modelQuotas.get(modelId)?.limit ?? 0);
           } else {
             // Server only sent remainingFraction — use a normalized scale.
             limit = 100;
@@ -2502,7 +2617,7 @@ export class Config implements McpContext, AgentLoopContext {
           }
 
           if (!isNaN(remaining) && Number.isFinite(limit) && limit > 0) {
-            this.modelQuotas.set(bucket.modelId, {
+            this.modelQuotas.set(modelId, {
               remaining,
               limit,
               resetTime: bucket.resetTime,
@@ -2717,9 +2832,9 @@ export class Config implements McpContext, AgentLoopContext {
    */
   async refreshMcpContext(): Promise<void> {
     await this.memoryContextManager?.refresh();
-    if (this._geminiClient?.isInitialized()) {
-      await this._geminiClient.setTools();
-      this._geminiClient.updateSystemInstruction();
+    if (this.geminiClient?.isInitialized()) {
+      await this.geminiClient.setTools();
+      this.geminiClient.updateSystemInstruction();
     }
   }
 
@@ -2971,9 +3086,9 @@ export class Config implements McpContext, AgentLoopContext {
         currentMode === ApprovalMode.YOLO || mode === ApprovalMode.YOLO;
 
       if (isPlanModeTransition || isYoloModeTransition) {
-        if (this._geminiClient?.isInitialized()) {
-          this._geminiClient.clearCurrentSequenceModel();
-          this._geminiClient.setTools().catch((err) => {
+        if (this.geminiClient?.isInitialized()) {
+          this.geminiClient.clearCurrentSequenceModel();
+          this.geminiClient.setTools().catch((err) => {
             debugLogger.error('Failed to update tools', err);
           });
         }
@@ -3059,6 +3174,10 @@ export class Config implements McpContext, AgentLoopContext {
 
   getTelemetryOtlpProtocol(): 'grpc' | 'http' {
     return this.telemetrySettings.otlpProtocol ?? 'grpc';
+  }
+
+  getTelemetryOtlpHeaders(): Record<string, string> {
+    return this.telemetrySettings.otlpHeaders ?? {};
   }
 
   getTelemetryTarget(): TelemetryTarget {
@@ -3318,13 +3437,24 @@ export class Config implements McpContext, AgentLoopContext {
    * 'false' for untrusted.
    */
   isTrustedFolder(): boolean {
-    const context = ideContextStore.get();
-    if (context?.workspaceState?.isTrusted !== undefined) {
-      return context.workspaceState.isTrusted;
+    const { isTrusted, source } = checkPathTrust({
+      path: this.targetDir,
+      isFolderTrustEnabled: this.folderTrust,
+    });
+
+    if (isTrusted === false) {
+      return false;
     }
 
-    // Default to untrusted if folder trust is enabled and no explicit value is set.
-    return this.folderTrust ? (this.trustedFolder ?? false) : true;
+    if (source === 'env') {
+      return isTrusted;
+    }
+
+    if (this.trustedFolder !== undefined) {
+      return this.trustedFolder;
+    }
+
+    return isTrusted ?? false;
   }
 
   setIdeMode(value: boolean): void {
@@ -3719,18 +3849,16 @@ export class Config implements McpContext, AgentLoopContext {
   }
 
   /**
-   * Returns whether Gemini 3.5 Flash GA has been launched.
-   *
-   * Note: This method should only be called after startup, once experiments have been loaded.
+   * Returns whether the latest Flash GA model (currently Gemini 3.8 Flash) has been launched.
    */
-  hasGemini35FlashGAAccess(): boolean {
+  hasLatestFlashGAAccess(): boolean {
     const authType = this.contentGeneratorConfig?.authType;
     const hasAccess = (() => {
       if (this.isGemini31LaunchedForAuthType(authType)) {
         return true;
       }
       return (
-        this.experiments?.flags[ExperimentFlags.GEMINI_3_5_FLASH_GA_LAUNCHED]
+        this.experiments?.flags[ExperimentFlags.LATEST_FLASH_GA_LAUNCHED]
           ?.boolValue ?? false
       );
     })();
@@ -3742,13 +3870,39 @@ export class Config implements McpContext, AgentLoopContext {
       // Gemini API key users should have the ability to manually select the
       // old preview flash model.
       if (authType === AuthType.USE_GEMINI) {
-        setFlashModels('gemini-3-flash-preview', 'gemini-3.5-flash');
+        setFlashModels('gemini-3-flash-preview', LATEST_GEMINI_FLASH_MODEL);
       } else {
-        setFlashModels('gemini-3.5-flash', 'gemini-3.5-flash');
+        setFlashModels(LATEST_GEMINI_FLASH_MODEL, LATEST_GEMINI_FLASH_MODEL);
       }
     } else {
-      setFlashModels('gemini-3-flash-preview', 'gemini-2.5-flash');
+      setFlashModels('gemini-3-flash-preview', BASE_GEMINI_FLASH_MODEL);
     }
+    return hasAccess;
+  }
+
+  /** @deprecated Use hasLatestFlashGAAccess() */
+  hasGemini35FlashGAAccess(): boolean {
+    return this.hasLatestFlashGAAccess();
+  }
+
+  /**
+   * Returns whether the latest Flash Lite GA model (currently Gemini 3.5 Flash Lite) has been launched.
+   */
+  hasLatestFlashLiteGAAccess(): boolean {
+    const authType = this.contentGeneratorConfig?.authType;
+    const hasAccess = (() => {
+      if (this.isGemini31LaunchedForAuthType(authType)) {
+        return true;
+      }
+      return (
+        this.experiments?.flags[ExperimentFlags.LATEST_FLASH_LITE_GA_LAUNCHED]
+          ?.boolValue ?? false
+      );
+    })();
+
+    setFlashLiteModel(
+      hasAccess ? LATEST_GEMINI_FLASH_LITE_MODEL : BASE_GEMINI_FLASH_LITE_MODEL,
+    );
     return hasAccess;
   }
 
@@ -3772,13 +3926,31 @@ export class Config implements McpContext, AgentLoopContext {
 
   /**
    * Returns the configured default request timeout in milliseconds.
+   *
+   * Precedence:
+   * 1. `GEMINI_API_HEADERS_TIMEOUT_MS` environment variable
+   * 2. `model.requestTimeoutMs` setting (`ConfigParameters.requestTimeoutMs`)
+   * 3. `DEFAULT_REQUEST_TIMEOUT` experiment flag (in seconds, converted to ms)
    */
   getRequestTimeoutMs(): number | undefined {
+    const envTimeout = Number(process.env['GEMINI_API_HEADERS_TIMEOUT_MS']);
+    if (Number.isFinite(envTimeout) && envTimeout > 0) {
+      return envTimeout;
+    }
+
+    if (
+      this.requestTimeoutMs !== undefined &&
+      Number.isFinite(this.requestTimeoutMs) &&
+      this.requestTimeoutMs > 0
+    ) {
+      return this.requestTimeoutMs;
+    }
+
     const flag =
       this.experiments?.flags?.[ExperimentFlags.DEFAULT_REQUEST_TIMEOUT];
     if (flag?.intValue !== undefined) {
       const seconds = parseInt(flag.intValue, 10);
-      if (Number.isInteger(seconds) && seconds >= 0) {
+      if (Number.isInteger(seconds) && seconds > 0) {
         return seconds * 1000; // Convert seconds to milliseconds
       }
     }
@@ -4337,6 +4509,8 @@ export class Config implements McpContext, AgentLoopContext {
       compact: false,
     });
     debugLogger.debug('Experiments loaded', summaryString);
+    this.hasLatestFlashGAAccess();
+    this.hasLatestFlashLiteGAAccess();
   }
 
   private onAgentsRefreshed = async () => {
@@ -4359,7 +4533,7 @@ export class Config implements McpContext, AgentLoopContext {
     this.logCurrentModeDuration(this.getApprovalMode());
     coreEvents.off(CoreEvent.AgentsRefreshed, this.onAgentsRefreshed);
     this.agentRegistry?.dispose();
-    this._geminiClient?.dispose();
+    this.geminiClient?.dispose();
     if (this.mcpClientManager) {
       await this.mcpClientManager.stop();
     }

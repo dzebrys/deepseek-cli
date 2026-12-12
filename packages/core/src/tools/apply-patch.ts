@@ -1,8 +1,9 @@
 /**
  * @license
  * Copyright 2026 Google LLC
- * Copyright 2026 sluisr
  * SPDX-License-Identifier: Apache-2.0
+ *
+ * @license
  */
 
 import * as fsPromises from 'node:fs/promises';
@@ -87,7 +88,10 @@ class ApplyPatchInvocation extends BaseToolInvocation<
 
       for (const p of parsedPatches) {
         const rawFileName = p.newFileName || p.oldFileName || '';
-        const cleanedFileName = rawFileName.replace(/^[ab]\//, '').replace(/^\/dev\/null/, '').trim();
+        const cleanedFileName = rawFileName
+          .replace(/^[ab]\//, '')
+          .replace(/^\/dev\/null/, '')
+          .trim();
 
         if (!cleanedFileName) {
           failedFiles.push('unknown file');
@@ -118,7 +122,9 @@ class ApplyPatchInvocation extends BaseToolInvocation<
 
         if (patched === false) {
           failedFiles.push(cleanedFileName);
-          logs.push(`Failed to apply patch hunks to ${cleanedFileName}. Context mismatch.`);
+          logs.push(
+            `Failed to apply patch hunks to ${cleanedFileName}. Context mismatch.`,
+          );
           continue;
         }
 

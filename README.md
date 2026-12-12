@@ -3,20 +3,11 @@
 > [!NOTE]
 >
 > **This is the maintained fork
-> [dzebrys/deepseek-cli](https://github.com/dzebrys/deepseek-cli).** It keeps
-> the last Gemini CLI base and adds six fixes that upstream never merged,
-> including the compression fix that keeps answered decisions out of the "open
-> questions" list. Latest release:
+> [dzebrys/deepseek-cli](https://github.com/dzebrys/deepseek-cli).** It tracks
+> [`google-gemini/gemini-cli`](https://github.com/google-gemini/gemini-cli) and
+> adds the DeepSeek provider. Latest release:
 > [releases page](https://github.com/dzebrys/deepseek-cli/releases) — install
 > with `npm install -g @dzebrys/deepseek-cli`.
-
-> [!WARNING]
->
-> **⚠️ The upstream project
-> [sluisr/deepseek-cli](https://github.com/sluisr/deepseek-cli) is no longer
-> maintained.** DeepSeek CLI has been superseded by
-> **[Corex](https://github.com/sluisr/corex)**, a native Rust rewrite that is
-> actively developed and supports DeepSeek, Gemini, Claude, OpenAI & local LLMs.
 
 > Unofficial fork of Google Gemini CLI adapted to use the
 > [DeepSeek API](https://platform.deepseek.com/). Original work Copyright 2025

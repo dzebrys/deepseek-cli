@@ -8,6 +8,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
   SessionSelector,
   extractFirstUserMessage,
+  cleanMessage,
   formatRelativeTime,
   SessionError,
   convertSessionToHistoryFormats,
@@ -276,6 +277,202 @@ describe('SessionSelector', () => {
     // Test resolving latest
     const result = await sessionSelector.resolveSession('latest');
     expect(result.sessionData.messages[0].content).toBe('Latest session');
+  });
+
+  it('should resolve most recently used session for latest even if another session started more recently', async () => {
+    const sessionIdMain = randomUUID();
+    const sessionIdSpike = randomUUID();
+
+    // Create test session files
+    const chatsDir = path.join(tmpDir, 'chats');
+    await fs.mkdir(chatsDir, { recursive: true });
+
+    // sessionMain was started earlier (10:00) but was active later (12:00)
+    const sessionMain = {
+      sessionId: sessionIdMain,
+      projectHash: 'test-hash',
+      startTime: '2024-01-01T10:00:00.000Z',
+      lastUpdated: '2024-01-01T12:00:00.000Z',
+      messages: [
+        {
+          type: 'user',
+          content: 'Main long-lived session',
+          id: 'msg1',
+          timestamp: '2024-01-01T10:00:00.000Z',
+        },
+      ],
+    };
+
+    // sessionSpike was started later (11:00) but its activity stopped earlier (11:05)
+    const sessionSpike = {
+      sessionId: sessionIdSpike,
+      projectHash: 'test-hash',
+      startTime: '2024-01-01T11:00:00.000Z',
+      lastUpdated: '2024-01-01T11:05:00.000Z',
+      messages: [
+        {
+          type: 'user',
+          content: 'Spike session',
+          id: 'msg2',
+          timestamp: '2024-01-01T11:00:00.000Z',
+        },
+      ],
+    };
+
+    await fs.writeFile(
+      path.join(
+        chatsDir,
+        `${SESSION_FILE_PREFIX}2024-01-01T10-00-${sessionIdMain.slice(0, 8)}.json`,
+      ),
+      JSON.stringify(sessionMain, null, 2),
+    );
+
+    await fs.writeFile(
+      path.join(
+        chatsDir,
+        `${SESSION_FILE_PREFIX}2024-01-01T11-00-${sessionIdSpike.slice(0, 8)}.json`,
+      ),
+      JSON.stringify(sessionSpike, null, 2),
+    );
+
+    const sessionSelector = new SessionSelector(storage);
+
+    // Resolving latest should pick the most recently active session (sessionMain), not the most recently started one (sessionSpike)
+    const result = await sessionSelector.resolveSession('latest');
+    expect(result.sessionData.sessionId).toBe(sessionIdMain);
+    expect(result.sessionData.messages[0].content).toBe(
+      'Main long-lived session',
+    );
+
+    // Verify that numeric indexes remain stably sorted by startTime (session 1 = sessionMain, session 2 = sessionSpike)
+    const indexResult1 = await sessionSelector.resolveSession('1');
+    expect(indexResult1.sessionData.sessionId).toBe(sessionIdMain);
+
+    const indexResult2 = await sessionSelector.resolveSession('2');
+    expect(indexResult2.sessionData.sessionId).toBe(sessionIdSpike);
+  });
+
+  it('should fall back to startTime when resolving latest if lastUpdated timestamps are identical', async () => {
+    const sessionIdA = randomUUID();
+    const sessionIdB = randomUUID();
+
+    // Create test session files
+    const chatsDir = path.join(tmpDir, 'chats');
+    await fs.mkdir(chatsDir, { recursive: true });
+
+    const sharedLastUpdated = '2024-01-01T12:00:00.000Z';
+
+    const sessionA = {
+      sessionId: sessionIdA,
+      projectHash: 'test-hash',
+      startTime: '2024-01-01T10:00:00.000Z',
+      lastUpdated: sharedLastUpdated,
+      messages: [
+        {
+          type: 'user',
+          content: 'Session A',
+          id: 'msgA',
+          timestamp: '2024-01-01T10:00:00.000Z',
+        },
+      ],
+    };
+
+    const sessionB = {
+      sessionId: sessionIdB,
+      projectHash: 'test-hash',
+      startTime: '2024-01-01T10:30:00.000Z',
+      lastUpdated: sharedLastUpdated,
+      messages: [
+        {
+          type: 'user',
+          content: 'Session B',
+          id: 'msgB',
+          timestamp: '2024-01-01T10:30:00.000Z',
+        },
+      ],
+    };
+
+    await fs.writeFile(
+      path.join(
+        chatsDir,
+        `${SESSION_FILE_PREFIX}2024-01-01T10-00-${sessionIdA.slice(0, 8)}.json`,
+      ),
+      JSON.stringify(sessionA, null, 2),
+    );
+
+    await fs.writeFile(
+      path.join(
+        chatsDir,
+        `${SESSION_FILE_PREFIX}2024-01-01T10-30-${sessionIdB.slice(0, 8)}.json`,
+      ),
+      JSON.stringify(sessionB, null, 2),
+    );
+
+    const sessionSelector = new SessionSelector(storage);
+
+    const result = await sessionSelector.resolveSession('latest');
+    expect(result.sessionData.sessionId).toBe(sessionIdB);
+    expect(result.sessionData.messages[0].content).toBe('Session B');
+  });
+
+  it('should handle corrupted or invalid date strings when resolving latest without throwing', async () => {
+    const sessionIdCorrupted = randomUUID();
+    const sessionIdValid = randomUUID();
+
+    // Create test session files
+    const chatsDir = path.join(tmpDir, 'chats');
+    await fs.mkdir(chatsDir, { recursive: true });
+
+    const sessionCorrupted = {
+      sessionId: sessionIdCorrupted,
+      projectHash: 'test-hash',
+      startTime: 'not-a-valid-date',
+      lastUpdated: 'invalid-date',
+      messages: [
+        {
+          type: 'user',
+          content: 'Corrupted session',
+          id: 'msg1',
+          timestamp: 'invalid',
+        },
+      ],
+    };
+
+    const sessionValid = {
+      sessionId: sessionIdValid,
+      projectHash: 'test-hash',
+      startTime: '2024-01-01T10:00:00.000Z',
+      lastUpdated: '2024-01-01T12:00:00.000Z',
+      messages: [
+        {
+          type: 'user',
+          content: 'Valid session',
+          id: 'msg2',
+          timestamp: '2024-01-01T10:00:00.000Z',
+        },
+      ],
+    };
+
+    await fs.writeFile(
+      path.join(
+        chatsDir,
+        `${SESSION_FILE_PREFIX}2024-01-01T09-00-${sessionIdCorrupted.slice(0, 8)}.json`,
+      ),
+      JSON.stringify(sessionCorrupted, null, 2),
+    );
+
+    await fs.writeFile(
+      path.join(
+        chatsDir,
+        `${SESSION_FILE_PREFIX}2024-01-01T10-00-${sessionIdValid.slice(0, 8)}.json`,
+      ),
+      JSON.stringify(sessionValid, null, 2),
+    );
+
+    const sessionSelector = new SessionSelector(storage);
+
+    const result = await sessionSelector.resolveSession('latest');
+    expect(result.sessionData.sessionId).toBe(sessionIdValid);
   });
 
   it('should resolve session by UUID with whitespace (trimming)', async () => {
@@ -585,6 +782,40 @@ describe('SessionSelector', () => {
     expect(sessions[0].displayName).toBe('Help me fix resume history');
   });
 
+  it('should list session with non-ASCII user message for display', async () => {
+    const sessionId = randomUUID();
+    const chatsDir = path.join(tmpDir, 'chats');
+    await fs.mkdir(chatsDir, { recursive: true });
+
+    const metadata = {
+      sessionId,
+      projectHash: 'test-hash',
+      startTime: '2024-01-01T10:00:00.000Z',
+      lastUpdated: '2024-01-01T10:01:00.000Z',
+    };
+    const unicodeMessage = {
+      type: 'user',
+      content: '修复登录问题',
+      id: 'msg1',
+      timestamp: '2024-01-01T10:00:30.000Z',
+    };
+
+    await fs.writeFile(
+      path.join(
+        chatsDir,
+        `${SESSION_FILE_PREFIX}2024-01-01T10-00-${sessionId.slice(0, 8)}.jsonl`,
+      ),
+      `${JSON.stringify(metadata)}\n${JSON.stringify(unicodeMessage)}\n`,
+    );
+
+    const sessionSelector = new SessionSelector(storage);
+    const sessions = await sessionSelector.listSessions();
+
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0].firstUserMessage).toBe('修复登录问题');
+    expect(sessions[0].displayName).toBe('修复登录问题');
+  });
+
   it('should list session with gemini message even without user message', async () => {
     const sessionIdGeminiOnly = randomUUID();
 
@@ -803,6 +1034,226 @@ describe('SessionSelector', () => {
       },
     );
   });
+
+  describe('resolveSessionById', () => {
+    it('should resolve session with no messages / no resumable content', async () => {
+      const sessionId = randomUUID();
+      const chatsDir = path.join(tmpDir, 'chats');
+      await fs.mkdir(chatsDir, { recursive: true });
+
+      const session = {
+        sessionId,
+        projectHash: 'test-hash',
+        startTime: '2024-01-01T10:00:00.000Z',
+        lastUpdated: '2024-01-01T10:00:00.000Z',
+        kind: 'main',
+        messages: [],
+      };
+
+      await fs.writeFile(
+        path.join(
+          chatsDir,
+          `${SESSION_FILE_PREFIX}2024-01-01T10-00-${sessionId.slice(0, 8)}.jsonl`,
+        ),
+        JSON.stringify(session) + '\n',
+      );
+
+      const sessionSelector = new SessionSelector(storage);
+      const result = await sessionSelector.resolveSessionById(sessionId);
+
+      expect(result.sessionData.sessionId).toBe(sessionId);
+      expect(result.sessionData.messages).toEqual([]);
+      expect(result.displayInfo).toContain('Empty conversation');
+    });
+
+    it('should resolve session with messages', async () => {
+      const sessionId = randomUUID();
+      const chatsDir = path.join(tmpDir, 'chats');
+      await fs.mkdir(chatsDir, { recursive: true });
+
+      const session = {
+        sessionId,
+        projectHash: 'test-hash',
+        startTime: '2024-01-01T10:00:00.000Z',
+        lastUpdated: '2024-01-01T10:30:00.000Z',
+        kind: 'main',
+        messages: [
+          {
+            type: 'user',
+            content: 'Hello ACP',
+            id: 'msg1',
+            timestamp: '2024-01-01T10:00:00.000Z',
+          },
+        ],
+      };
+
+      await fs.writeFile(
+        path.join(
+          chatsDir,
+          `${SESSION_FILE_PREFIX}2024-01-01T10-00-${sessionId.slice(0, 8)}.jsonl`,
+        ),
+        JSON.stringify(session) + '\n',
+      );
+
+      const sessionSelector = new SessionSelector(storage);
+      const result = await sessionSelector.resolveSessionById(sessionId);
+
+      expect(result.sessionData.sessionId).toBe(sessionId);
+      expect(result.sessionData.messages).toHaveLength(1);
+    });
+
+    it('should format displayInfo using startTime fallback when lastUpdated is missing', async () => {
+      const sessionId = randomUUID();
+      const chatsDir = path.join(tmpDir, 'chats');
+      await fs.mkdir(chatsDir, { recursive: true });
+
+      const session = {
+        sessionId,
+        projectHash: 'test-hash',
+        startTime: '2024-01-01T10:00:00.000Z',
+        messages: [
+          {
+            type: 'user',
+            content: 'Hello without lastUpdated',
+            id: 'msg1',
+            timestamp: '2024-01-01T10:00:00.000Z',
+          },
+        ],
+      };
+
+      await fs.writeFile(
+        path.join(
+          chatsDir,
+          `${SESSION_FILE_PREFIX}2024-01-01T10-00-${sessionId.slice(0, 8)}.jsonl`,
+        ),
+        JSON.stringify(session) + '\n',
+      );
+
+      const sessionSelector = new SessionSelector(storage);
+      const result = await sessionSelector.resolveSessionById(sessionId);
+
+      expect(result.sessionData.sessionId).toBe(sessionId);
+      expect(result.displayInfo).toContain(
+        `Session ${sessionId}: Hello without lastUpdated`,
+      );
+      expect(result.displayInfo).not.toContain('Invalid Date');
+    });
+
+    it('should throw INVALID_SESSION_IDENTIFIER if session does not exist on disk', async () => {
+      const nonExistentId = randomUUID();
+      const sessionSelector = new SessionSelector(storage);
+
+      await expect(
+        sessionSelector.resolveSessionById(nonExistentId),
+      ).rejects.toSatisfy((error) => {
+        expect(error).toBeInstanceOf(SessionError);
+        expect((error as SessionError).code).toBe('INVALID_SESSION_IDENTIFIER');
+        return true;
+      });
+    });
+
+    it('should not resolve subagent sessions via resolveSessionById', async () => {
+      const subagentId = randomUUID();
+      const chatsDir = path.join(tmpDir, 'chats');
+      await fs.mkdir(chatsDir, { recursive: true });
+
+      const session = {
+        sessionId: subagentId,
+        projectHash: 'test-hash',
+        startTime: '2024-01-01T10:00:00.000Z',
+        lastUpdated: '2024-01-01T10:00:00.000Z',
+        kind: 'subagent',
+        messages: [],
+      };
+
+      await fs.writeFile(
+        path.join(
+          chatsDir,
+          `${SESSION_FILE_PREFIX}2024-01-01T10-00-${subagentId.slice(0, 8)}.jsonl`,
+        ),
+        JSON.stringify(session) + '\n',
+      );
+
+      const sessionSelector = new SessionSelector(storage);
+      await expect(
+        sessionSelector.resolveSessionById(subagentId),
+      ).rejects.toThrow(SessionError);
+    });
+
+    it('should allow resolving empty session via resolveSession with allowEmpty: true', async () => {
+      const sessionId = randomUUID();
+      const chatsDir = path.join(tmpDir, 'chats');
+      await fs.mkdir(chatsDir, { recursive: true });
+
+      const session = {
+        sessionId,
+        projectHash: 'test-hash',
+        startTime: '2024-01-01T10:00:00.000Z',
+        lastUpdated: '2024-01-01T10:00:00.000Z',
+        kind: 'main',
+        messages: [],
+      };
+
+      await fs.writeFile(
+        path.join(
+          chatsDir,
+          `${SESSION_FILE_PREFIX}2024-01-01T10-00-${sessionId.slice(0, 8)}.jsonl`,
+        ),
+        JSON.stringify(session) + '\n',
+      );
+
+      const sessionSelector = new SessionSelector(storage);
+
+      // With allowEmpty: true, it succeeds
+      const result = await sessionSelector.resolveSession(sessionId, {
+        allowEmpty: true,
+      });
+      expect(result.sessionData.sessionId).toBe(sessionId);
+
+      // Without allowEmpty, it rejects (preserving human terminal CLI semantics)
+      await expect(sessionSelector.resolveSession(sessionId)).rejects.toThrow(
+        SessionError,
+      );
+    });
+
+    it('should continue to resolve via index rather than resolveSessionById when passing numeric index with allowEmpty: true', async () => {
+      const sessionId = randomUUID();
+      const chatsDir = path.join(tmpDir, 'chats');
+      await fs.mkdir(chatsDir, { recursive: true });
+
+      const session = {
+        sessionId,
+        projectHash: 'test-hash',
+        startTime: '2024-01-01T10:00:00.000Z',
+        lastUpdated: '2024-01-01T10:00:00.000Z',
+        messages: [
+          {
+            type: 'user',
+            content: 'test message',
+            id: 'msg1',
+            timestamp: '2024-01-01T10:00:00.000Z',
+          },
+        ],
+      };
+
+      await fs.writeFile(
+        path.join(
+          chatsDir,
+          `${SESSION_FILE_PREFIX}2024-01-01T10-00-${sessionId.slice(0, 8)}.jsonl`,
+        ),
+        JSON.stringify(session) + '\n',
+      );
+
+      const sessionSelector = new SessionSelector(storage);
+
+      const result = await sessionSelector.resolveSession('1', {
+        allowEmpty: true,
+      });
+
+      expect(result.sessionData.sessionId).toBe(sessionId);
+      expect(result.sessionData.messages[0].content).toBe('test message');
+    });
+  });
 });
 
 describe('extractFirstUserMessage', () => {
@@ -851,6 +1302,55 @@ describe('extractFirstUserMessage', () => {
     ] as MessageRecord[];
 
     expect(extractFirstUserMessage(messages)).toBe('Empty conversation');
+  });
+
+  it('preserves non-ASCII Unicode user messages in session previews', () => {
+    const messages = [
+      {
+        type: 'user',
+        content: '修复登录问题',
+        id: 'msg1',
+        timestamp: '2024-01-01T10:00:00.000Z',
+      },
+    ] as MessageRecord[];
+
+    expect(extractFirstUserMessage(messages)).toBe('修复登录问题');
+  });
+});
+
+describe('cleanMessage', () => {
+  it('preserves non-ASCII scripts (Chinese, Arabic, Spanish)', () => {
+    expect(cleanMessage('修复登录问题')).toBe('修复登录问题');
+    expect(cleanMessage('إصلاح تسجيل الدخول')).toBe('إصلاح تسجيل الدخول');
+    expect(cleanMessage('Corrige la conexión')).toBe('Corrige la conexión');
+  });
+
+  it('preserves emojis and complex emoji sequences', () => {
+    expect(cleanMessage('Fix 🐛')).toBe('Fix 🐛');
+    expect(cleanMessage('Family: 👨‍👩‍👧‍👦 Flag: 🏳️‍🌈')).toBe('Family: 👨‍👩‍👧‍👦 Flag: 🏳️‍🌈');
+  });
+
+  it('strips ANSI control sequences without leaving fragments', () => {
+    expect(cleanMessage('\x1b[31mRed text\x1b[0m')).toBe('Red text');
+    expect(cleanMessage('\x1b[1;32;40mBold Green on Black\x1b[0m')).toBe(
+      'Bold Green on Black',
+    );
+  });
+
+  it('collapses multiple whitespace, tabs, and newlines into single spaces and trims', () => {
+    expect(cleanMessage('\n\n  hello \t\t world  \n')).toBe('hello world');
+    expect(
+      cleanMessage('\n  Fix 🐛 in conexión (修复登录)\t\n and more  '),
+    ).toBe('Fix 🐛 in conexión (修复登录) and more');
+  });
+
+  it('handles empty and whitespace-only strings', () => {
+    expect(cleanMessage('')).toBe('');
+    expect(cleanMessage('   \n\t  ')).toBe('');
+  });
+
+  it('strips dangerous C0 control characters while preserving text', () => {
+    expect(cleanMessage('\x00\x01\x02Hello\x07 World\x1F')).toBe('Hello World');
   });
 });
 

@@ -28,6 +28,7 @@ import {
   NetworkRetryAttemptEvent,
 } from '../telemetry/types.js';
 import { retryWithBackoff, getRetryErrorType } from '../utils/retry.js';
+import { getErrorStatus } from '../utils/httpErrors.js';
 import { coreEvents } from '../utils/events.js';
 import { getDisplayString, DEEPSEEK_CHAT_MODEL } from '../config/models.js';
 import type { ModelConfigKey } from '../services/modelConfigService.js';
@@ -240,8 +241,8 @@ export class BaseLlmClient {
     options: CountTokenOptions,
   ): Promise<{ totalTokens: number }> {
     const isDeepSeek =
-      this.config.getContentGeneratorConfig?.()?.authType === AuthType.USE_DEEPSEEK ||
-      this.config.getModel().startsWith('deepseek-');
+      this.config.getContentGeneratorConfig?.()?.authType ===
+        AuthType.USE_DEEPSEEK || this.config.getModel().startsWith('deepseek-');
 
     let model = options.modelConfigKey
       ? this.config.modelConfigService.getResolvedConfig(options.modelConfigKey)
@@ -310,6 +311,8 @@ export class BaseLlmClient {
       maxAttempts,
       additionalProperties,
     } = options;
+    const requestRole = role;
+    const requestPromptId = promptId;
 
     const {
       model,
@@ -318,14 +321,15 @@ export class BaseLlmClient {
     } = applyModelSelection(this.config, modelConfigKey);
 
     const isDeepSeek =
-      this.config.getContentGeneratorConfig?.()?.authType === AuthType.USE_DEEPSEEK ||
-      this.config.getModel().startsWith('deepseek-');
+      this.config.getContentGeneratorConfig?.()?.authType ===
+        AuthType.USE_DEEPSEEK || this.config.getModel().startsWith('deepseek-');
 
     let currentModel =
       isDeepSeek && !model.startsWith('deepseek-')
         ? DEEPSEEK_CHAT_MODEL
         : model;
     let currentGenerateContentConfig = generateContentConfig;
+    let currentAvailabilityMaxAttempts = availabilityMaxAttempts;
 
     // Define callback to fetch context dynamically since active model may get updated during retry loop
     const getAvailabilityContext = createAvailabilityContextProvider(
@@ -334,9 +338,12 @@ export class BaseLlmClient {
     );
 
     let initialActiveModel = this.config.getActiveModel();
+    let isFirstAttempt = true;
 
     try {
       const apiCall = () => {
+        const firstAttempt = isFirstAttempt;
+        isFirstAttempt = false;
         // Ensure we use the current active model
         // in case a fallback occurred in a previous attempt.
         const activeModel = this.config.getActiveModel();
@@ -353,6 +360,23 @@ export class BaseLlmClient {
               ? DEEPSEEK_CHAT_MODEL
               : resolvedModel;
           currentGenerateContentConfig = generateContentConfig;
+          currentAvailabilityMaxAttempts = undefined;
+        } else if (
+          !firstAttempt &&
+          (this.config.getModelAvailabilityService?.()?.snapshot(currentModel)
+            ?.available ?? true) === false
+        ) {
+          const {
+            model: reselectedModel,
+            config: reselectedConfig,
+            maxAttempts: reselectedMaxAttempts,
+          } = applyModelSelection(this.config, modelConfigKey);
+          currentModel = reselectedModel;
+          if (reselectedConfig) {
+            currentGenerateContentConfig = reselectedConfig;
+          }
+          currentAvailabilityMaxAttempts = reselectedMaxAttempts;
+          initialActiveModel = this.config.getActiveModel();
         }
         const finalConfig: GenerateContentConfig = {
           ...currentGenerateContentConfig,
@@ -367,8 +391,8 @@ export class BaseLlmClient {
         };
         return this.contentGenerator.generateContent(
           requestParams,
-          promptId,
-          role,
+          requestPromptId,
+          requestRole,
         );
       };
 
@@ -384,9 +408,11 @@ export class BaseLlmClient {
         authType:
           this.authType ?? this.config.getContentGeneratorConfig()?.authType,
         retryFetchErrors: this.config.getRetryFetchErrors(),
+        signal: abortSignal,
         onRetry: (attempt, error, delayMs) => {
           const actualMaxAttempts =
             getAvailabilityContext()?.policy.maxAttempts ??
+            currentAvailabilityMaxAttempts ??
             maxAttempts ??
             DEFAULT_MAX_ATTEMPTS;
           const modelName = getDisplayString(currentModel);
@@ -398,6 +424,10 @@ export class BaseLlmClient {
             delayMs,
             error: errorType,
             model: modelName,
+            status: getErrorStatus(error),
+            sessionId: this.config.getSessionId?.(),
+            role: requestRole,
+            promptId: requestPromptId,
           });
 
           logNetworkRetryAttempt(

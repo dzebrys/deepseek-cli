@@ -11,7 +11,10 @@ import type {
   RoutingStrategy,
 } from '../routingStrategy.js';
 import type { Config } from '../../config/config.js';
-import { DEEPSEEK_CHAT_MODEL, DEEPSEEK_REASONER_MODEL } from '../../config/models.js';
+import {
+  DEEPSEEK_CHAT_MODEL,
+  DEEPSEEK_REASONER_MODEL,
+} from '../../config/models.js';
 import { debugLogger } from '../../utils/debugLogger.js';
 import type { LocalLiteRtLmClient } from '../../core/localLiteRtLmClient.js';
 
@@ -118,30 +121,35 @@ export class DeepSeekClassifierStrategy implements RoutingStrategy {
         ? AbortSignal.any([context.signal, timeoutSignal])
         : timeoutSignal;
 
-      const response = await fetch('https://api.deepseek.com/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
+      const response = await fetch(
+        'https://api.deepseek.com/chat/completions',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model: DEEPSEEK_CHAT_MODEL,
+            messages: [
+              { role: 'system', content: CLASSIFIER_PROMPT },
+              { role: 'user', content: userText },
+            ],
+            response_format: { type: 'json_object' },
+            max_tokens: 100,
+            temperature: 0,
+            stream: false,
+            thinking: { type: 'disabled' },
+          }),
+          signal: combinedSignal,
         },
-        body: JSON.stringify({
-          model: DEEPSEEK_CHAT_MODEL,
-          messages: [
-            { role: 'system', content: CLASSIFIER_PROMPT },
-            { role: 'user', content: userText },
-          ],
-          response_format: { type: 'json_object' },
-          max_tokens: 100,
-          temperature: 0,
-          stream: false,
-          thinking: { type: 'disabled' },
-        }),
-        signal: combinedSignal,
-      });
+      );
 
       if (!response.ok) {
         const errBody = await response.text();
-        debugLogger.warn(`[DeepSeekRouter] Classification call failed: ${response.status} ${errBody}`);
+        debugLogger.warn(
+          `[DeepSeekRouter] Classification call failed: ${response.status} ${errBody}`,
+        );
         return null;
       }
 
@@ -150,18 +158,25 @@ export class DeepSeekClassifierStrategy implements RoutingStrategy {
       debugLogger.log(`[DeepSeekRouter] Raw classifier response: ${rawText}`);
 
       // Strip markdown code fences if present
-      const jsonText = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+      const jsonText = rawText
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/, '')
+        .trim();
       let parsed: any;
       try {
         parsed = JSON.parse(jsonText);
       } catch (e) {
-        debugLogger.warn(`[DeepSeekRouter] Failed to parse classifier JSON: "${rawText}"`);
+        debugLogger.warn(
+          `[DeepSeekRouter] Failed to parse classifier JSON: "${rawText}"`,
+        );
         return null;
       }
-      const score: number = Number(parsed.score ?? 0);
+      const score = Number(parsed.score ?? 0);
 
       const selectedModel =
-        score >= COMPLEXITY_THRESHOLD ? DEEPSEEK_REASONER_MODEL : DEEPSEEK_CHAT_MODEL;
+        score >= COMPLEXITY_THRESHOLD
+          ? DEEPSEEK_REASONER_MODEL
+          : DEEPSEEK_CHAT_MODEL;
 
       const latencyMs = Date.now() - startTime;
       debugLogger.log(
@@ -182,10 +197,15 @@ export class DeepSeekClassifierStrategy implements RoutingStrategy {
         return null;
       }
       if (error?.name === 'TimeoutError') {
-        debugLogger.warn(`[DeepSeekRouter] Classification timed out (2.5s), using default model.`);
+        debugLogger.warn(
+          `[DeepSeekRouter] Classification timed out (2.5s), using default model.`,
+        );
         return null;
       }
-      debugLogger.warn(`[DeepSeekRouter] Classification failed, using default:`, error);
+      debugLogger.warn(
+        `[DeepSeekRouter] Classification failed, using default:`,
+        error,
+      );
       return null;
     }
   }

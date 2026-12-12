@@ -43,16 +43,20 @@ interface ModelDialogProps {
 const DEEPSEEK_CONFIG_VALUE = '__deepseek_flash_config__';
 const DEEPSEEK_PRO_CONFIG_VALUE = '__deepseek_pro_config__';
 
-const REASONING_EFFORT_LEVELS: Array<'low' | 'medium' | 'high'> = ['low', 'medium', 'high'];
+const REASONING_EFFORT_LEVELS: Array<'low' | 'medium' | 'high'> = [
+  'low',
+  'medium',
+  'high',
+];
 const REASONING_EFFORT_LABELS: Record<string, string> = {
   low: 'Fast & concise — simple tasks',
   medium: 'Balanced — most problems',
   high: 'Deep reasoning — complex architecture & hard bugs',
 };
 const REASONING_EFFORT_COLORS: Record<string, string> = {
-  low: '#69f0ae',   // green  — light, fast
+  low: '#69f0ae', // green  — light, fast
   medium: '#ff9800', // orange — moderate effort
-  high: '#f44336',  // red    — maximum thinking
+  high: '#f44336', // red    — maximum thinking
 };
 
 const PRO_REASONING_EFFORT_LEVELS: Array<'low' | 'medium' | 'high' | 'max'> = [
@@ -68,14 +72,18 @@ const PRO_REASONING_EFFORT_LABELS: Record<string, string> = {
   max: 'Maximum depth — large scale refactoring & novel design',
 };
 const PRO_REASONING_EFFORT_COLORS: Record<string, string> = {
-  low: '#69f0ae',   // green  — light, fast
+  low: '#69f0ae', // green  — light, fast
   medium: '#ff9800', // orange — moderate effort
-  high: '#f44336',  // red    — deep thinking
-  max: '#e040fb',   // purple / magenta — maximum thinking power
+  high: '#f44336', // red    — deep thinking
+  max: '#e040fb', // purple / magenta — maximum thinking power
 };
 
-const PRO_CONFIG_ROWS = ['reasoning', 'searchReasoning', 'persistence'] as const;
-type ProConfigRow = typeof PRO_CONFIG_ROWS[number];
+const PRO_CONFIG_ROWS = [
+  'reasoning',
+  'searchReasoning',
+  'persistence',
+] as const;
+type ProConfigRow = (typeof PRO_CONFIG_ROWS)[number];
 
 const TEMPERATURE_PRESETS = [0.0, 0.1, 0.2, 0.3, 0.5, 0.7, 1.0, 1.2, 1.5, 2.0];
 const TEMPERATURE_LABELS: Record<number, string> = {
@@ -91,10 +99,20 @@ const TEMPERATURE_LABELS: Record<number, string> = {
   2.0: 'Maximum randomness',
 };
 
-const CONFIG_ROWS = ['temperature', 'reasoning', 'searchReasoning', 'persistence'] as const;
-type ConfigRow = typeof CONFIG_ROWS[number];
+const CONFIG_ROWS = [
+  'temperature',
+  'reasoning',
+  'searchReasoning',
+  'persistence',
+] as const;
+type ConfigRow = (typeof CONFIG_ROWS)[number];
 
-const SEARCH_REASONING_LEVELS: Array<'low' | 'medium' | 'high' | 'max'> = ['low', 'medium', 'high', 'max'];
+const SEARCH_REASONING_LEVELS: Array<'low' | 'medium' | 'high' | 'max'> = [
+  'low',
+  'medium',
+  'high',
+  'max',
+];
 const SEARCH_REASONING_LABELS: Record<string, string> = {
   low: 'Fast snippets & links (~2-4s)',
   medium: 'Balanced search & overview (~6-10s)',
@@ -107,7 +125,7 @@ export function getTempColor(temp: number): string {
   if (temp <= 0.5) return '#69f0ae'; // Green (Mild, Balanced)
   if (temp <= 1.0) return '#ffd54f'; // Warm Yellow (Default conversation)
   if (temp <= 1.5) return '#ff9800'; // Orange (Hot, Creative)
-  return '#f44336';                  // Red (Maximum randomness / Fire)
+  return '#f44336'; // Red (Maximum randomness / Fire)
 }
 
 function getTempLabel(temp: number): string {
@@ -124,9 +142,9 @@ export function ModelDialog({ onClose }: ModelDialogProps): React.JSX.Element {
   const [hasAccessToProModel, setHasAccessToProModel] = useState<boolean>(
     () => !(config?.getProModelNoAccessSync() ?? false),
   );
-  const [view, setView] = useState<'main' | 'manual' | 'flash-config' | 'pro-config'>(() =>
-    config?.getProModelNoAccessSync() ? 'manual' : 'main',
-  );
+  const [view, setView] = useState<
+    'main' | 'manual' | 'flash-config' | 'pro-config'
+  >(() => (config?.getProModelNoAccessSync() ? 'manual' : 'main'));
   const [persistMode, setPersistMode] = useState(false);
   const [flashPersistMode, setFlashPersistMode] = useState(true);
   const [proPersistMode, setProPersistMode] = useState(true);
@@ -141,24 +159,24 @@ export function ModelDialog({ onClose }: ModelDialogProps): React.JSX.Element {
   );
 
   // Reasoning effort state (V4-Flash thinking mode)
-  const [reasoningEffort, setReasoningEffortState] = useState<'low' | 'medium' | 'high'>(
-    () => config?.getReasoningEffort?.() ?? 'medium',
-  );
+  const [reasoningEffort, setReasoningEffortState] = useState<
+    'low' | 'medium' | 'high'
+  >(() => config?.getReasoningEffort?.() ?? 'medium');
 
   // Reasoning effort state (V4-Pro thinking mode)
-  const [proReasoningEffort, setProReasoningEffortState] = useState<'low' | 'medium' | 'high' | 'max'>(
-    () => (config as any)?.getProReasoningEffort?.() ?? 'high',
-  );
+  const [proReasoningEffort, setProReasoningEffortState] = useState<
+    'low' | 'medium' | 'high' | 'max'
+  >(() => (config as any)?.getProReasoningEffort?.() ?? 'high');
 
   // Search reasoning effort state (WebSearch engine)
-  const [searchReasoning, setSearchReasoningState] = useState<'low' | 'medium' | 'high'>(
-    () => config?.getSearchReasoningEffort?.() ?? 'low',
-  );
+  const [searchReasoning, setSearchReasoningState] = useState<
+    'low' | 'medium' | 'high'
+  >(() => config?.getSearchReasoningEffort?.() ?? 'low');
 
   // Search reasoning effort state for Pro
-  const [proSearchReasoning, setProSearchReasoningState] = useState<'low' | 'medium' | 'high' | 'max'>(
-    () => (config as any)?.getProSearchReasoningEffort?.() ?? 'high',
-  );
+  const [proSearchReasoning, setProSearchReasoningState] = useState<
+    'low' | 'medium' | 'high' | 'max'
+  >(() => (config as any)?.getProSearchReasoningEffort?.() ?? 'high');
 
   useEffect(() => {
     async function checkAccess() {
@@ -169,14 +187,15 @@ export function ModelDialog({ onClose }: ModelDialogProps): React.JSX.Element {
         setView('manual');
       }
     }
-    void checkAccess()
+    void checkAccess();
   }, [config]);
 
   const preferredModel = config?.getModel() || GEMINI_MODEL_ALIAS_AUTO;
 
   const shouldShowPreviewModels = config?.getHasAccessToPreviewModel() ?? false;
   const useGemini31 = config?.getGemini31LaunchedSync?.() ?? false;
-  const useGemini3_5Flash = config?.hasGemini35FlashGAAccess?.() ?? false;
+  const useLatestFlash = config?.hasLatestFlashGAAccess?.() ?? false;
+  const useLatestFlashLite = config?.hasLatestFlashLiteGAAccess?.() ?? false;
   const selectedAuthType = settings.merged.security.auth.selectedType;
   const useCustomToolModel =
     useGemini31 && selectedAuthType === AuthType.USE_GEMINI;
@@ -202,7 +221,9 @@ export function ModelDialog({ onClose }: ModelDialogProps): React.JSX.Element {
         if (key.name === 'down') {
           setProConfigRow((prev) => {
             const idx = PRO_CONFIG_ROWS.indexOf(prev);
-            return PRO_CONFIG_ROWS[Math.min(PRO_CONFIG_ROWS.length - 1, idx + 1)];
+            return PRO_CONFIG_ROWS[
+              Math.min(PRO_CONFIG_ROWS.length - 1, idx + 1)
+            ];
           });
           return true;
         }
@@ -228,7 +249,10 @@ export function ModelDialog({ onClose }: ModelDialogProps): React.JSX.Element {
             setProSearchReasoningState((prev) => {
               const idx = PRO_REASONING_EFFORT_LEVELS.indexOf(prev);
               const next = PRO_REASONING_EFFORT_LEVELS[Math.max(0, idx - 1)];
-              (config as any)?.setProSearchReasoningEffort?.(next, proPersistMode);
+              (config as any)?.setProSearchReasoningEffort?.(
+                next,
+                proPersistMode,
+              );
               return next;
             });
           }
@@ -238,15 +262,24 @@ export function ModelDialog({ onClose }: ModelDialogProps): React.JSX.Element {
           if (proConfigRow === 'reasoning') {
             setProReasoningEffortState((prev) => {
               const idx = PRO_REASONING_EFFORT_LEVELS.indexOf(prev);
-              const next = PRO_REASONING_EFFORT_LEVELS[Math.min(PRO_REASONING_EFFORT_LEVELS.length - 1, idx + 1)];
+              const next =
+                PRO_REASONING_EFFORT_LEVELS[
+                  Math.min(PRO_REASONING_EFFORT_LEVELS.length - 1, idx + 1)
+                ];
               (config as any)?.setProReasoningEffort?.(next, proPersistMode);
               return next;
             });
           } else if (proConfigRow === 'searchReasoning') {
             setProSearchReasoningState((prev) => {
               const idx = PRO_REASONING_EFFORT_LEVELS.indexOf(prev);
-              const next = PRO_REASONING_EFFORT_LEVELS[Math.min(PRO_REASONING_EFFORT_LEVELS.length - 1, idx + 1)];
-              (config as any)?.setProSearchReasoningEffort?.(next, proPersistMode);
+              const next =
+                PRO_REASONING_EFFORT_LEVELS[
+                  Math.min(PRO_REASONING_EFFORT_LEVELS.length - 1, idx + 1)
+                ];
+              (config as any)?.setProSearchReasoningEffort?.(
+                next,
+                proPersistMode,
+              );
               return next;
             });
           }
@@ -303,7 +336,10 @@ export function ModelDialog({ onClose }: ModelDialogProps): React.JSX.Element {
           } else if (configRow === 'searchReasoning') {
             setSearchReasoningState((prev) => {
               const idx = SEARCH_REASONING_LEVELS.indexOf(prev);
-              const next = SEARCH_REASONING_LEVELS[Math.max(0, idx - 1)] as 'low' | 'medium' | 'high';
+              const next = SEARCH_REASONING_LEVELS[Math.max(0, idx - 1)] as
+                | 'low'
+                | 'medium'
+                | 'high';
               config?.setSearchReasoningEffort?.(next, flashPersistMode);
               return next;
             });
@@ -314,21 +350,29 @@ export function ModelDialog({ onClose }: ModelDialogProps): React.JSX.Element {
           if (configRow === 'temperature') {
             setTemperatureState((prev) => {
               const idx = TEMPERATURE_PRESETS.indexOf(prev);
-              const next = TEMPERATURE_PRESETS[Math.min(TEMPERATURE_PRESETS.length - 1, idx + 1)];
+              const next =
+                TEMPERATURE_PRESETS[
+                  Math.min(TEMPERATURE_PRESETS.length - 1, idx + 1)
+                ];
               config?.setTemperature?.(next, flashPersistMode);
               return next;
             });
           } else if (configRow === 'reasoning') {
             setReasoningEffortState((prev) => {
               const idx = REASONING_EFFORT_LEVELS.indexOf(prev);
-              const next = REASONING_EFFORT_LEVELS[Math.min(REASONING_EFFORT_LEVELS.length - 1, idx + 1)];
+              const next =
+                REASONING_EFFORT_LEVELS[
+                  Math.min(REASONING_EFFORT_LEVELS.length - 1, idx + 1)
+                ];
               config?.setReasoningEffort?.(next, flashPersistMode);
               return next;
             });
           } else if (configRow === 'searchReasoning') {
             setSearchReasoningState((prev) => {
               const idx = SEARCH_REASONING_LEVELS.indexOf(prev);
-              const next = SEARCH_REASONING_LEVELS[Math.min(SEARCH_REASONING_LEVELS.length - 1, idx + 1)] as 'low' | 'medium' | 'high';
+              const next = SEARCH_REASONING_LEVELS[
+                Math.min(SEARCH_REASONING_LEVELS.length - 1, idx + 1)
+              ] as 'low' | 'medium' | 'high';
               config?.setSearchReasoningEffort?.(next, flashPersistMode);
               return next;
             });
@@ -423,7 +467,8 @@ export function ModelDialog({ onClose }: ModelDialogProps): React.JSX.Element {
         .getModelConfigService()
         .getAvailableModelOptions({
           useGemini3_1: useGemini31,
-          useGemini3_5Flash,
+          useLatestFlash,
+          useLatestFlashLite,
           useCustomTools: useCustomToolModel,
           hasAccessToPreview: shouldShowPreviewModels,
           hasAccessToProModel,
@@ -457,7 +502,7 @@ export function ModelDialog({ onClose }: ModelDialogProps): React.JSX.Element {
         description: getAutoModelDescription(
           shouldShowPreviewModels,
           useGemini31,
-          useGemini3_5Flash,
+          useLatestFlash,
         ),
         key: GEMINI_MODEL_ALIAS_AUTO,
       },
@@ -478,7 +523,8 @@ export function ModelDialog({ onClose }: ModelDialogProps): React.JSX.Element {
     shouldShowPreviewModels,
     manualModelSelected,
     useGemini31,
-    useGemini3_5Flash,
+    useLatestFlash,
+    useLatestFlashLite,
     useCustomToolModel,
     hasAccessToProModel,
     temperature,
@@ -495,7 +541,8 @@ export function ModelDialog({ onClose }: ModelDialogProps): React.JSX.Element {
         .getModelConfigService()
         .getAvailableModelOptions({
           useGemini3_1: useGemini31,
-          useGemini3_5Flash,
+          useLatestFlash,
+          useLatestFlashLite,
           useCustomTools: useCustomToolModel,
           hasAccessToPreview: shouldShowPreviewModels,
           hasAccessToProModel,
@@ -586,7 +633,8 @@ export function ModelDialog({ onClose }: ModelDialogProps): React.JSX.Element {
   }, [
     shouldShowPreviewModels,
     useGemini31,
-    useGemini3_5Flash,
+    useLatestFlash,
+    useLatestFlashLite,
     useCustomToolModel,
     hasAccessToProModel,
     config,
@@ -643,12 +691,16 @@ export function ModelDialog({ onClose }: ModelDialogProps): React.JSX.Element {
     const effortIdx = PRO_REASONING_EFFORT_LEVELS.indexOf(proReasoningEffort);
     const canEffortLeft = effortIdx > 0;
     const canEffortRight = effortIdx < PRO_REASONING_EFFORT_LEVELS.length - 1;
-    const effortColor = PRO_REASONING_EFFORT_COLORS[proReasoningEffort] ?? '#f44336';
+    const effortColor =
+      PRO_REASONING_EFFORT_COLORS[proReasoningEffort] ?? '#f44336';
 
-    const searchEffortIdx = PRO_REASONING_EFFORT_LEVELS.indexOf(proSearchReasoning);
+    const searchEffortIdx =
+      PRO_REASONING_EFFORT_LEVELS.indexOf(proSearchReasoning);
     const canSearchEffortLeft = searchEffortIdx > 0;
-    const canSearchEffortRight = searchEffortIdx < PRO_REASONING_EFFORT_LEVELS.length - 1;
-    const searchEffortColor = PRO_REASONING_EFFORT_COLORS[proSearchReasoning] ?? '#f44336';
+    const canSearchEffortRight =
+      searchEffortIdx < PRO_REASONING_EFFORT_LEVELS.length - 1;
+    const searchEffortColor =
+      PRO_REASONING_EFFORT_COLORS[proSearchReasoning] ?? '#f44336';
 
     const isEffortFocused = proConfigRow === 'reasoning';
     const isSearchFocused = proConfigRow === 'searchReasoning';
@@ -663,55 +715,157 @@ export function ModelDialog({ onClose }: ModelDialogProps): React.JSX.Element {
         width="100%"
       >
         <Text bold>Configure Pro Settings (DeepSeek-V4-Pro)</Text>
-        <Text color={theme.text.secondary}>Use up/down to switch row · left/right to change value · Esc to go back</Text>
+        <Text color={theme.text.secondary}>
+          Use up/down to switch row · left/right to change value · Esc to go
+          back
+        </Text>
 
         <Box flexDirection="column" marginTop={1}>
           {/* Model reasoning effort row */}
           <Box>
-            <Text color={isEffortFocused ? theme.text.accent : theme.text.secondary}>
+            <Text
+              color={isEffortFocused ? theme.text.accent : theme.text.secondary}
+            >
               {isEffortFocused ? '▶ ' : '  '}
             </Text>
-            <Text bold color={isEffortFocused ? theme.text.primary : theme.text.secondary}>
+            <Text
+              bold
+              color={
+                isEffortFocused ? theme.text.primary : theme.text.secondary
+              }
+            >
               {'Model Reasoning:   '}
             </Text>
-            <Text color={canEffortLeft && isEffortFocused ? theme.text.accent : theme.text.secondary}>◄ </Text>
-            <Text bold color={isEffortFocused ? effortColor : theme.text.secondary}>
+            <Text
+              color={
+                canEffortLeft && isEffortFocused
+                  ? theme.text.accent
+                  : theme.text.secondary
+              }
+            >
+              ◄{' '}
+            </Text>
+            <Text
+              bold
+              color={isEffortFocused ? effortColor : theme.text.secondary}
+            >
               {proReasoningEffort.toUpperCase()}
             </Text>
-            <Text color={canEffortRight && isEffortFocused ? theme.text.accent : theme.text.secondary}> ►</Text>
-            <Text color={effortColor}>  {PRO_REASONING_EFFORT_LABELS[proReasoningEffort]}</Text>
+            <Text
+              color={
+                canEffortRight && isEffortFocused
+                  ? theme.text.accent
+                  : theme.text.secondary
+              }
+            >
+              {' '}
+              ►
+            </Text>
+            <Text color={effortColor}>
+              {' '}
+              {PRO_REASONING_EFFORT_LABELS[proReasoningEffort]}
+            </Text>
           </Box>
 
           {/* Search reasoning effort row */}
           <Box marginTop={0}>
-            <Text color={isSearchFocused ? theme.text.accent : theme.text.secondary}>
+            <Text
+              color={isSearchFocused ? theme.text.accent : theme.text.secondary}
+            >
               {isSearchFocused ? '▶ ' : '  '}
             </Text>
-            <Text bold color={isSearchFocused ? theme.text.primary : theme.text.secondary}>
+            <Text
+              bold
+              color={
+                isSearchFocused ? theme.text.primary : theme.text.secondary
+              }
+            >
               {'Search Reasoning:  '}
             </Text>
-            <Text color={canSearchEffortLeft && isSearchFocused ? theme.text.accent : theme.text.secondary}>◄ </Text>
-            <Text bold color={isSearchFocused ? searchEffortColor : theme.text.secondary}>
+            <Text
+              color={
+                canSearchEffortLeft && isSearchFocused
+                  ? theme.text.accent
+                  : theme.text.secondary
+              }
+            >
+              ◄{' '}
+            </Text>
+            <Text
+              bold
+              color={isSearchFocused ? searchEffortColor : theme.text.secondary}
+            >
               {proSearchReasoning.toUpperCase()}
             </Text>
-            <Text color={canSearchEffortRight && isSearchFocused ? theme.text.accent : theme.text.secondary}> ►</Text>
-            <Text color={searchEffortColor}>  {SEARCH_REASONING_LABELS[proSearchReasoning] ?? ''}</Text>
+            <Text
+              color={
+                canSearchEffortRight && isSearchFocused
+                  ? theme.text.accent
+                  : theme.text.secondary
+              }
+            >
+              {' '}
+              ►
+            </Text>
+            <Text color={searchEffortColor}>
+              {' '}
+              {SEARCH_REASONING_LABELS[proSearchReasoning] ?? ''}
+            </Text>
           </Box>
 
           {/* Persistence row */}
           <Box marginTop={0}>
-            <Text color={isPersistFocused ? theme.text.accent : theme.text.secondary}>
+            <Text
+              color={
+                isPersistFocused ? theme.text.accent : theme.text.secondary
+              }
+            >
               {isPersistFocused ? '▶ ' : '  '}
             </Text>
-            <Text bold color={isPersistFocused ? theme.text.primary : theme.text.secondary}>
+            <Text
+              bold
+              color={
+                isPersistFocused ? theme.text.primary : theme.text.secondary
+              }
+            >
               {'Persistence:       '}
             </Text>
-            <Text color={isPersistFocused ? theme.text.accent : theme.text.secondary}>◄ </Text>
-            <Text bold color={isPersistFocused ? (proPersistMode ? '#69f0ae' : '#ff9800') : theme.text.secondary}>
+            <Text
+              color={
+                isPersistFocused ? theme.text.accent : theme.text.secondary
+              }
+            >
+              ◄{' '}
+            </Text>
+            <Text
+              bold
+              color={
+                isPersistFocused
+                  ? proPersistMode
+                    ? '#69f0ae'
+                    : '#ff9800'
+                  : theme.text.secondary
+              }
+            >
               {proPersistMode ? 'PERMANENT' : 'SESSION ONLY'}
             </Text>
-            <Text color={isPersistFocused ? theme.text.accent : theme.text.secondary}> ►</Text>
-            <Text color={isPersistFocused ? (proPersistMode ? '#69f0ae' : '#ff9800') : theme.text.secondary}>
+            <Text
+              color={
+                isPersistFocused ? theme.text.accent : theme.text.secondary
+              }
+            >
+              {' '}
+              ►
+            </Text>
+            <Text
+              color={
+                isPersistFocused
+                  ? proPersistMode
+                    ? '#69f0ae'
+                    : '#ff9800'
+                  : theme.text.secondary
+              }
+            >
               {proPersistMode
                 ? '  Saved to disk (~/.deepseek/pro_settings.json)'
                 : '  Active in this conversation (resets on restart)'}
@@ -741,8 +895,10 @@ export function ModelDialog({ onClose }: ModelDialogProps): React.JSX.Element {
 
     const searchEffortIdx = SEARCH_REASONING_LEVELS.indexOf(searchReasoning);
     const canSearchEffortLeft = searchEffortIdx > 0;
-    const canSearchEffortRight = searchEffortIdx < SEARCH_REASONING_LEVELS.length - 1;
-    const searchEffortColor = REASONING_EFFORT_COLORS[searchReasoning] ?? '#69f0ae';
+    const canSearchEffortRight =
+      searchEffortIdx < SEARCH_REASONING_LEVELS.length - 1;
+    const searchEffortColor =
+      REASONING_EFFORT_COLORS[searchReasoning] ?? '#69f0ae';
 
     const isTempFocused = configRow === 'temperature';
     const isEffortFocused = configRow === 'reasoning';
@@ -758,73 +914,207 @@ export function ModelDialog({ onClose }: ModelDialogProps): React.JSX.Element {
         width="100%"
       >
         <Text bold>Configure Flash Settings</Text>
-        <Text color={theme.text.secondary}>Use up/down to switch row · left/right to change value · Esc to go back</Text>
+        <Text color={theme.text.secondary}>
+          Use up/down to switch row · left/right to change value · Esc to go
+          back
+        </Text>
 
         <Box flexDirection="column" marginTop={1}>
           {/* Temperature row */}
           <Box>
-            <Text color={isTempFocused ? theme.text.accent : theme.text.secondary}>
+            <Text
+              color={isTempFocused ? theme.text.accent : theme.text.secondary}
+            >
               {isTempFocused ? '▶ ' : '  '}
             </Text>
-            <Text bold color={isTempFocused ? theme.text.primary : theme.text.secondary}>
+            <Text
+              bold
+              color={isTempFocused ? theme.text.primary : theme.text.secondary}
+            >
               {'Temperature:       '}
             </Text>
-            <Text color={canTempLeft && isTempFocused ? theme.text.accent : theme.text.secondary}>◄ </Text>
-            <Text bold color={isTempFocused ? getTempColor(temperature) : theme.text.secondary}>
+            <Text
+              color={
+                canTempLeft && isTempFocused
+                  ? theme.text.accent
+                  : theme.text.secondary
+              }
+            >
+              ◄{' '}
+            </Text>
+            <Text
+              bold
+              color={
+                isTempFocused ? getTempColor(temperature) : theme.text.secondary
+              }
+            >
               {temperature.toFixed(1)}
             </Text>
-            <Text color={canTempRight && isTempFocused ? theme.text.accent : theme.text.secondary}> ►</Text>
-            <Text color={isTempFocused ? getTempColor(temperature) : theme.text.secondary}>
-              {'  '}{getTempLabel(temperature)}
+            <Text
+              color={
+                canTempRight && isTempFocused
+                  ? theme.text.accent
+                  : theme.text.secondary
+              }
+            >
+              {' '}
+              ►
+            </Text>
+            <Text
+              color={
+                isTempFocused ? getTempColor(temperature) : theme.text.secondary
+              }
+            >
+              {'  '}
+              {getTempLabel(temperature)}
             </Text>
           </Box>
 
           {/* Model reasoning effort row */}
           <Box marginTop={0}>
-            <Text color={isEffortFocused ? theme.text.accent : theme.text.secondary}>
+            <Text
+              color={isEffortFocused ? theme.text.accent : theme.text.secondary}
+            >
               {isEffortFocused ? '▶ ' : '  '}
             </Text>
-            <Text bold color={isEffortFocused ? theme.text.primary : theme.text.secondary}>
+            <Text
+              bold
+              color={
+                isEffortFocused ? theme.text.primary : theme.text.secondary
+              }
+            >
               {'Model Reasoning:   '}
             </Text>
-            <Text color={canEffortLeft && isEffortFocused ? theme.text.accent : theme.text.secondary}>◄ </Text>
-            <Text bold color={isEffortFocused ? effortColor : theme.text.secondary}>
+            <Text
+              color={
+                canEffortLeft && isEffortFocused
+                  ? theme.text.accent
+                  : theme.text.secondary
+              }
+            >
+              ◄{' '}
+            </Text>
+            <Text
+              bold
+              color={isEffortFocused ? effortColor : theme.text.secondary}
+            >
               {reasoningEffort.toUpperCase()}
             </Text>
-            <Text color={canEffortRight && isEffortFocused ? theme.text.accent : theme.text.secondary}> ►</Text>
-            <Text color={effortColor}>  {REASONING_EFFORT_LABELS[reasoningEffort]}</Text>
+            <Text
+              color={
+                canEffortRight && isEffortFocused
+                  ? theme.text.accent
+                  : theme.text.secondary
+              }
+            >
+              {' '}
+              ►
+            </Text>
+            <Text color={effortColor}>
+              {' '}
+              {REASONING_EFFORT_LABELS[reasoningEffort]}
+            </Text>
           </Box>
 
           {/* Search reasoning effort row */}
           <Box marginTop={0}>
-            <Text color={isSearchFocused ? theme.text.accent : theme.text.secondary}>
+            <Text
+              color={isSearchFocused ? theme.text.accent : theme.text.secondary}
+            >
               {isSearchFocused ? '▶ ' : '  '}
             </Text>
-            <Text bold color={isSearchFocused ? theme.text.primary : theme.text.secondary}>
+            <Text
+              bold
+              color={
+                isSearchFocused ? theme.text.primary : theme.text.secondary
+              }
+            >
               {'Search Reasoning:  '}
             </Text>
-            <Text color={canSearchEffortLeft && isSearchFocused ? theme.text.accent : theme.text.secondary}>◄ </Text>
-            <Text bold color={isSearchFocused ? searchEffortColor : theme.text.secondary}>
+            <Text
+              color={
+                canSearchEffortLeft && isSearchFocused
+                  ? theme.text.accent
+                  : theme.text.secondary
+              }
+            >
+              ◄{' '}
+            </Text>
+            <Text
+              bold
+              color={isSearchFocused ? searchEffortColor : theme.text.secondary}
+            >
               {searchReasoning.toUpperCase()}
             </Text>
-            <Text color={canSearchEffortRight && isSearchFocused ? theme.text.accent : theme.text.secondary}> ►</Text>
-            <Text color={searchEffortColor}>  {SEARCH_REASONING_LABELS[searchReasoning]}</Text>
+            <Text
+              color={
+                canSearchEffortRight && isSearchFocused
+                  ? theme.text.accent
+                  : theme.text.secondary
+              }
+            >
+              {' '}
+              ►
+            </Text>
+            <Text color={searchEffortColor}>
+              {' '}
+              {SEARCH_REASONING_LABELS[searchReasoning]}
+            </Text>
           </Box>
 
           {/* Persistence row */}
           <Box marginTop={0}>
-            <Text color={isPersistFocused ? theme.text.accent : theme.text.secondary}>
+            <Text
+              color={
+                isPersistFocused ? theme.text.accent : theme.text.secondary
+              }
+            >
               {isPersistFocused ? '▶ ' : '  '}
             </Text>
-            <Text bold color={isPersistFocused ? theme.text.primary : theme.text.secondary}>
+            <Text
+              bold
+              color={
+                isPersistFocused ? theme.text.primary : theme.text.secondary
+              }
+            >
               {'Persistence:       '}
             </Text>
-            <Text color={isPersistFocused ? theme.text.accent : theme.text.secondary}>◄ </Text>
-            <Text bold color={isPersistFocused ? (flashPersistMode ? '#69f0ae' : '#ff9800') : theme.text.secondary}>
+            <Text
+              color={
+                isPersistFocused ? theme.text.accent : theme.text.secondary
+              }
+            >
+              ◄{' '}
+            </Text>
+            <Text
+              bold
+              color={
+                isPersistFocused
+                  ? flashPersistMode
+                    ? '#69f0ae'
+                    : '#ff9800'
+                  : theme.text.secondary
+              }
+            >
               {flashPersistMode ? 'PERMANENT' : 'SESSION ONLY'}
             </Text>
-            <Text color={isPersistFocused ? theme.text.accent : theme.text.secondary}> ►</Text>
-            <Text color={isPersistFocused ? (flashPersistMode ? '#69f0ae' : '#ff9800') : theme.text.secondary}>
+            <Text
+              color={
+                isPersistFocused ? theme.text.accent : theme.text.secondary
+              }
+            >
+              {' '}
+              ►
+            </Text>
+            <Text
+              color={
+                isPersistFocused
+                  ? flashPersistMode
+                    ? '#69f0ae'
+                    : '#ff9800'
+                  : theme.text.secondary
+              }
+            >
               {flashPersistMode
                 ? '  Saved to disk (~/.deepseek/flash_settings.json)'
                 : '  Active in this conversation (resets on restart)'}
@@ -875,7 +1165,9 @@ export function ModelDialog({ onClose }: ModelDialogProps): React.JSX.Element {
       {!isDeepSeekAuth && (
         <Box flexDirection="column">
           <Text color={theme.text.secondary}>
-            {'> To use a specific Gemini model on startup, use the --model flag.'}
+            {
+              '> To use a specific Gemini model on startup, use the --model flag.'
+            }
           </Text>
         </Box>
       )}

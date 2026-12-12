@@ -14,6 +14,8 @@ import {
   debugLogger,
   isAccountSuspendedError,
   ProjectIdRequiredError,
+  ChangeAuthRequestedError,
+  ValidationCancelledError,
 } from '@google/gemini-cli-core';
 import { getErrorMessage } from '@google/gemini-cli-core';
 import { AuthState } from '../types.js';
@@ -48,7 +50,11 @@ export const useAuthCommand = (
   const [authState, setAuthState] = useState<AuthState>(() => {
     if (initialAuthError) return AuthState.Updating;
     const authType = settings.merged.security.auth.selectedType;
-    if (!authType && !process.env['DEEPSEEK_API_KEY'] && !process.env['GEMINI_API_KEY']) {
+    if (
+      !authType &&
+      !process.env['DEEPSEEK_API_KEY'] &&
+      !process.env['GEMINI_API_KEY']
+    ) {
       return AuthState.Updating;
     }
     return AuthState.Unauthenticated;
@@ -76,7 +82,10 @@ export const useAuthCommand = (
 
   const reloadApiKey = useCallback(
     async (authType?: AuthType) => {
-      const resolvedType = authType ?? pendingAuthType ?? settings.merged.security.auth.selectedType;
+      const resolvedType =
+        authType ??
+        pendingAuthType ??
+        settings.merged.security.auth.selectedType;
       if (resolvedType === AuthType.USE_DEEPSEEK) {
         const envKey = process.env['DEEPSEEK_API_KEY'];
         if (envKey) {
@@ -169,6 +178,14 @@ export const useAuthCommand = (
         setAuthError(null);
         setAuthState(AuthState.Authenticated);
       } catch (e) {
+        if (
+          e instanceof ChangeAuthRequestedError ||
+          e instanceof ValidationCancelledError
+        ) {
+          setAuthError(null);
+          setAuthState(AuthState.Updating);
+          return;
+        }
         const suspendedError = isAccountSuspendedError(e);
         if (suspendedError) {
           setAccountSuspensionInfo({

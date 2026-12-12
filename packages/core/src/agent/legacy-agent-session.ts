@@ -179,6 +179,7 @@ export class LegacyAgentProtocol implements AgentProtocol {
     let currentDisplayContent = initialDisplayContent;
     let turnCount = 0;
     const maxTurns = this._config.getMaxSessionTurns();
+    let isAfterToolResponse = false;
 
     while (true) {
       turnCount++;
@@ -193,6 +194,8 @@ export class LegacyAgentProtocol implements AgentProtocol {
 
       const toolCallRequests: ToolCallRequestInfo[] = [];
       let finishedReason: FinishReason | undefined = undefined;
+      let hasVisibleText = false;
+
       const responseStream = this._client.sendMessageStream(
         currentParts,
         this._abortController.signal,
@@ -212,6 +215,12 @@ export class LegacyAgentProtocol implements AgentProtocol {
           toolCallRequests.push(event.value);
         }
 
+        if (event.type === GeminiEventType.Content) {
+          if (typeof event.value === 'string' && event.value.trim() !== '') {
+            hasVisibleText = true;
+          }
+        }
+
         this._emit(translateEvent(event, this._translationState));
 
         switch (event.type) {
@@ -224,9 +233,11 @@ export class LegacyAgentProtocol implements AgentProtocol {
             finishedReason = event.value.reason;
             break;
           case GeminiEventType.AgentExecutionStopped:
-          case GeminiEventType.UserCancelled:
           case GeminiEventType.MaxSessionTurns:
             this._clearActiveStream();
+            return;
+          case GeminiEventType.UserCancelled:
+            this._finishStream('aborted');
             return;
           default:
             break;
@@ -239,6 +250,15 @@ export class LegacyAgentProtocol implements AgentProtocol {
       }
 
       if (toolCallRequests.length === 0) {
+        if (isAfterToolResponse && !hasVisibleText) {
+          const nudgeMessage =
+            '[System: You successfully executed a tool but returned an empty response. Please analyze the tool output and explain your progress or final answer.]';
+
+          currentParts = [{ text: nudgeMessage }];
+          isAfterToolResponse = false;
+          continue;
+        }
+
         if (finishedReason !== undefined) {
           this._finishStream(mapFinishReason(finishedReason));
         } else {
@@ -253,6 +273,17 @@ export class LegacyAgentProtocol implements AgentProtocol {
       );
 
       if (this._abortController.signal.aborted) {
+        try {
+          const currentModel =
+            this._client.getCurrentSequenceModel() ?? this._config.getModel();
+          this._client
+            .getChat()
+            .recordCompletedToolCalls(currentModel, completedToolCalls);
+        } catch (error) {
+          debugLogger.error(
+            `Error recording completed tool call information: ${error}`,
+          );
+        }
         this._finishStream('aborted');
         return;
       }
@@ -321,6 +352,7 @@ export class LegacyAgentProtocol implements AgentProtocol {
       }
 
       currentParts = toolResponseParts;
+      isAfterToolResponse = completedToolCalls.length > 0;
     }
   }
 

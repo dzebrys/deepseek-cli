@@ -1,6 +1,6 @@
-# Preview release: v0.53.0-preview.0
+# Preview release: v0.74.0-preview.0
 
-Released: July 22, 2026
+Released: December 8, 2026
 
 Our preview release includes the latest, new, and experimental features. This
 release may not be as stable as our [latest weekly release](latest.md).
@@ -13,42 +13,36 @@ npm install -g @google/gemini-cli@preview
 
 ## Highlights
 
-- **Caretaker LLM Triage Orchestrator**: Implemented the LLM triage orchestrator
-  and container build configuration to support caretaker triage workflows.
-- **Enhanced Workspace Trust & Sandbox Hardening**: Aligned macOS permissive
-  Seatbelt profiles with the deny-default model and enforced workspace trust and
-  task isolation in the Agent-to-Agent (A2A) server to prevent remote code
-  execution (RCE).
-- **Core Robustness & API Protections**: Mitigated infinite ReAct and prompt
-  injection loops, and prevented 400 Bad Request errors by grouping cancelled
-  tool responses and coalescing consecutive roles.
-- **Robust Credentials & Fallbacks**: Restored the
-  `GOOGLE_APPLICATION_CREDENTIALS` environment variable fallback and
-  sequentially verified cached credentials.
-- **Evaluation Coverage Reporting**: Added a new command to generate
-  comprehensive eval coverage reports.
+- **Web Search Timeouts and Abort Handling**: Added execution time limits to web
+  search operations and stopped retry attempts when requests are aborted or
+  cancelled.
+- **Container Runtime Modernization**: Updated Docker sandbox images to deploy
+  the bundled CLI on a clean multi-stage Node 22 runtime for leaner containers
+  and improved build efficiency.
+- **Sandbox Container Hardening**: Omitted global npm and npx binaries from the
+  default sandbox container image to reduce the attack surface, with documented
+  opt-in configuration for workflows that require them.
+- **Sandbox Image Lifecycle Management**: Added lifecycle tagging for superseded
+  sandbox container images in Google Cloud Artifact Registry to notify and track
+  available updates.
 
 ## What's Changed
 
-- fix(core,a2a): group cancelled tool responses and coalesce consecutive roles
-  to prevent 400 Bad Request by @luisfelipe-alt in
-  [#28407](https://github.com/google-gemini/gemini-cli/pull/28407)
-- feat(caretaker-triage): implement LLM triage orchestrator and container build
-  by @chadd28 in
-  [#28345](https://github.com/google-gemini/gemini-cli/pull/28345)
-- refactor(cli): align macOS permissive Seatbelt profiles with deny-default
-  model by @ompatel-aiml in
-  [#28424](https://github.com/google-gemini/gemini-cli/pull/28424)
-- fix(core): mitigate infinite ReAct loops and prompt injection loops by
-  @amelidev in [#28429](https://github.com/google-gemini/gemini-cli/pull/28429)
-- fix(a2a-server): enforce workspace trust and task isolation to prevent RCE by
-  @luisfelipe-alt in
-  [#28470](https://github.com/google-gemini/gemini-cli/pull/28470)
-- fix(core): sequentially verify cached credentials and restore
-  GOOGLE_APPLICATION_CREDENTIALS fallback by @luisfelipe-alt in
-  [#28472](https://github.com/google-gemini/gemini-cli/pull/28472)
-- feat(evals): add eval coverage report command by @ved015 in
-  [#28169](https://github.com/google-gemini/gemini-cli/pull/28169)
+- fix(core): add a time limit to web search and stop retries on abort by
+  @sanvisasanapuri in
+  [#30415](https://github.com/google-gemini/gemini-cli/pull/30415)
+- refactor(docker): ship bundled CLI on clean multi-stage Node 22 runtime by
+  @DavidAPierce in
+  [#30601](https://github.com/google-gemini/gemini-cli/pull/30601)
+- chore(deps): update workspace dependencies and sandbox runtime pins by
+  @DavidAPierce in
+  [#30594](https://github.com/google-gemini/gemini-cli/pull/30594)
+- chore(gcp): tag superseded sandbox images with update-available lifecycle tags
+  by @DavidAPierce in
+  [#30629](https://github.com/google-gemini/gemini-cli/pull/30629)
+- chore(docker): omit global npm/npx from default sandbox image and document
+  opt-in by @DavidAPierce in
+  [#30672](https://github.com/google-gemini/gemini-cli/pull/30672)
 
 **Full Changelog**:
-https://github.com/google-gemini/gemini-cli/compare/v0.52.0-preview.0...v0.53.0-preview.0
+https://github.com/google-gemini/gemini-cli/compare/v0.73.0-preview.2...v0.74.0-preview.0

@@ -1,7 +1,9 @@
 /**
  * @license
- * Copyright 2026 DeepSeek CLI Authors
+ * Copyright 2026 Google LLC
  * SPDX-License-Identifier: Apache-2.0
+ *
+ * @license
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -9,7 +11,10 @@ import { DeepSeekClassifierStrategy } from './deepseekClassifierStrategy.js';
 import type { RoutingContext } from '../routingStrategy.js';
 import type { BaseLlmClient } from '../../core/baseLlmClient.js';
 import type { Config } from '../../config/config.js';
-import { DEEPSEEK_CHAT_MODEL, DEEPSEEK_REASONER_MODEL } from '../../config/models.js';
+import {
+  DEEPSEEK_CHAT_MODEL,
+  DEEPSEEK_REASONER_MODEL,
+} from '../../config/models.js';
 import type { LocalLiteRtLmClient } from '../../core/localLiteRtLmClient.js';
 
 vi.mock('../../core/deepseekApiKeyStorage.js', () => ({
@@ -81,7 +86,16 @@ describe('DeepSeekClassifierStrategy', () => {
     const fetchSpy = vi.fn();
     globalThis.fetch = fetchSpy;
 
-    const trivialInputs = ['aslo', 'hazlo', 'ok', 'si', 'sí', 'yes', 'sigo', 'dale'];
+    const trivialInputs = [
+      'aslo',
+      'hazlo',
+      'ok',
+      'si',
+      'sí',
+      'yes',
+      'sigo',
+      'dale',
+    ];
     for (const input of trivialInputs) {
       const mockContext: RoutingContext = {
         history: [],
