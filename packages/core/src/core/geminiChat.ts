@@ -73,6 +73,7 @@ import {
   ensureStableToolIds,
   convertSessionToClientHistory,
 } from '../utils/sessionUtils.js';
+import { stripToolCallIdPrefix } from '../utils/toolCallIdUtils.js';
 import { BINARY_INJECTION_KEY } from '../utils/generateContentResponseUtilities.js';
 import type { ModelConfigKey } from '../services/modelConfigService.js';
 import { estimateTokenCountSync } from '../utils/tokenCalculation.js';
@@ -1790,17 +1791,6 @@ export class GeminiChat {
           }
         }
       }
-
-      // Now, replace the placeholders with the perfectly assembled final arguments
-      if (finalFunctionCalls.length > 0) {
-        let callIndex = 0;
-        for (const part of consolidatedParts) {
-          if (part.functionCall && callIndex < finalFunctionCalls.length) {
-            part.functionCall = finalFunctionCalls[callIndex];
-            callIndex++;
-          }
-        }
-      }
     } else {
       // Fallback to legacy consolidation for non-context-manager users
       for (const part of modelResponseParts) {
@@ -1813,6 +1803,19 @@ export class GeminiChat {
           lastPart.text += part.text;
         } else {
           consolidatedParts.push(part);
+        }
+      }
+    }
+
+    // Replace placeholders with the final function calls assembled above. The
+    // legacy branch also needs this so its model history uses the same
+    // tool-name-prefixed id as the tool response turn.
+    if (finalFunctionCalls.length > 0) {
+      let callIndex = 0;
+      for (const part of consolidatedParts) {
+        if (part.functionCall && callIndex < finalFunctionCalls.length) {
+          part.functionCall = finalFunctionCalls[callIndex];
+          callIndex++;
         }
       }
     }
@@ -2135,51 +2138,70 @@ export function ensureTerminalUserTurn(contents: Content[]): Content[] {
 }
 
 export function stripToolCallIdPrefixes(contents: Content[]): Content[] {
+  const dedupeParts = (parts: Part[]): Part[] => {
+    const seenCallIds = new Set<string>();
+    const seenResponseIds = new Set<string>();
+    return parts.filter((part) => {
+      if (part.functionCall?.id) {
+        if (seenCallIds.has(part.functionCall.id)) {
+          return false;
+        }
+        seenCallIds.add(part.functionCall.id);
+      }
+      if (part.functionResponse?.id) {
+        if (seenResponseIds.has(part.functionResponse.id)) {
+          return false;
+        }
+        seenResponseIds.add(part.functionResponse.id);
+      }
+      return true;
+    });
+  };
+
   const stripped: Content[] = [];
   for (const content of contents) {
-    const parts = (content.parts || [])
-      .map((part) => {
-        const newPart = { ...part };
-        if (newPart.functionCall) {
-          const fc = newPart.functionCall;
-          const name = fc.name?.trim() || 'generic_tool';
-          if (fc.id && fc.id.startsWith(`${name}__`)) {
-            newPart.functionCall = {
-              ...fc,
-              id: fc.id.substring(name.length + 2),
-            };
+    const parts = dedupeParts(
+      (content.parts || [])
+        .map((part) => {
+          const newPart = { ...part };
+          if (newPart.functionCall) {
+            const fc = newPart.functionCall;
+            const id = stripToolCallIdPrefix(fc.id, fc.name);
+            if (id !== fc.id) {
+              newPart.functionCall = { ...fc, id };
+            }
           }
-        }
-        if (newPart.functionResponse) {
-          const fr = newPart.functionResponse;
-          const name = fr.name?.trim() || 'generic_tool';
-          if (fr.id && fr.id.startsWith(`${name}__`)) {
-            newPart.functionResponse = {
-              // History parts are plain JSON objects, not class instances.
-              // eslint-disable-next-line @typescript-eslint/no-misused-spread
-              ...fr,
-              id: fr.id.substring(name.length + 2),
-            };
+          if (newPart.functionResponse) {
+            const fr = newPart.functionResponse;
+            const id = stripToolCallIdPrefix(fr.id, fr.name);
+            if (id !== fr.id) {
+              newPart.functionResponse = {
+                // History parts are plain JSON objects, not class instances.
+                // eslint-disable-next-line @typescript-eslint/no-misused-spread
+                ...fr,
+                id,
+              };
+            }
           }
-        }
 
-        // If there's an empty text key alongside other active properties, remove the empty text key
-        // so it doesn't trigger "contains empty parts" validation errors on the Gemini API.
-        const hasOtherKeys = Object.keys(newPart).some(
-          (key) =>
-            key !== 'text' &&
-            key !== 'thought' &&
-            key !== 'callIndex' &&
-            key !== 'thoughtSignature',
-        );
-        if (newPart.text !== undefined && newPart.text === '' && hasOtherKeys) {
-          delete newPart.text;
-        }
+          // If there's an empty text key alongside other active properties, remove the empty text key
+          // so it doesn't trigger "contains empty parts" validation errors on the Gemini API.
+          const hasOtherKeys = Object.keys(newPart).some(
+            (key) =>
+              key !== 'text' &&
+              key !== 'thought' &&
+              key !== 'callIndex' &&
+              key !== 'thoughtSignature',
+          );
+          if (newPart.text !== undefined && newPart.text === '' && hasOtherKeys) {
+            delete newPart.text;
+          }
 
-        return newPart;
-      })
-      // Filter out truly empty parts that have only text: '' and no payload
-      .filter((part) => !isEmptyTextPart(part));
+          return newPart;
+        })
+        // Filter out truly empty parts that have only text: '' and no payload
+        .filter((part) => !isEmptyTextPart(part)),
+    );
 
     if (parts.length === 0) {
       let hasToolResponseUserTurn = false;
@@ -2208,7 +2230,10 @@ export function stripToolCallIdPrefixes(contents: Content[]): Content[] {
     });
   }
 
-  return coalesceConsecutiveContents(stripped);
+  return coalesceConsecutiveContents(stripped).map((content) => ({
+    ...content,
+    parts: content.parts ? dedupeParts(content.parts) : content.parts,
+  }));
 }
 
 export function coalesceConsecutiveContents(contents: Content[]): Content[] {

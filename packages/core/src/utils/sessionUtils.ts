@@ -10,6 +10,57 @@ export { partListUnionToString } from '../core/geminiRequest.js';
 import { partListUnionToString } from '../core/geminiRequest.js';
 import { type HistoryTurn } from '../core/agentChatHistory.js';
 import { deriveStableId } from './cryptoUtils.js';
+import { stripToolCallIdPrefix } from './toolCallIdUtils.js';
+
+function normalizeToolPartIds(part: Part): Part {
+  if (part.functionCall) {
+    const id = stripToolCallIdPrefix(
+      part.functionCall.id,
+      part.functionCall.name,
+    );
+    if (id !== part.functionCall.id) {
+      return {
+        ...part,
+        functionCall: { ...part.functionCall, id },
+      };
+    }
+  }
+  if (part.functionResponse) {
+    const id = stripToolCallIdPrefix(
+      part.functionResponse.id,
+      part.functionResponse.name,
+    );
+    if (id !== part.functionResponse.id) {
+      return {
+        ...part,
+        // History parts are plain JSON objects, not class instances.
+        // eslint-disable-next-line @typescript-eslint/no-misused-spread
+        functionResponse: { ...part.functionResponse, id },
+      };
+    }
+  }
+  return part;
+}
+
+function dedupeToolCallParts(parts: Part[]): Part[] {
+  const seenCallIds = new Set<string>();
+  const seenResponseIds = new Set<string>();
+  return parts.filter((part) => {
+    if (part.functionCall?.id) {
+      if (seenCallIds.has(part.functionCall.id)) {
+        return false;
+      }
+      seenCallIds.add(part.functionCall.id);
+    }
+    if (part.functionResponse?.id) {
+      if (seenResponseIds.has(part.functionResponse.id)) {
+        return false;
+      }
+      seenResponseIds.add(part.functionResponse.id);
+    }
+    return true;
+  });
+}
 
 /**
  * Ensures that all function calls and responses in a chat history have stable IDs.
@@ -148,10 +199,12 @@ export function convertSessionToClientHistory(
         }
       }
 
-      const parts = [
-        ...(msg.content ? ensurePartArray(msg.content) : []),
-        ...extraParts,
-      ].filter((part) => {
+      const parts = dedupeToolCallParts(
+        [
+          ...(msg.content ? ensurePartArray(msg.content) : []),
+          ...extraParts,
+        ].map(normalizeToolPartIds),
+      ).filter((part) => {
         const respId = part?.functionResponse?.id;
         if (!respId) {
           return true;
@@ -178,7 +231,11 @@ export function convertSessionToClientHistory(
       seenFunctionResponseIds.clear();
       const modelParts: Part[] = [];
 
-      const contentParts = msg.content ? ensurePartArray(msg.content) : [];
+      const contentParts = dedupeToolCallParts(
+        (msg.content ? ensurePartArray(msg.content) : []).map(
+          normalizeToolPartIds,
+        ),
+      );
       const hasCallsInContent = contentParts.some((p) => !!p.functionCall);
       const hasThoughtsInContent = contentParts.some((p) => p.thought);
 
@@ -205,10 +262,18 @@ export function convertSessionToClientHistory(
 
         // 3. Add tool calls from metadata
         if (msg.toolCalls && msg.toolCalls.length > 0) {
+          const seenCallIds = new Set<string>();
           for (const toolCall of msg.toolCalls) {
+            const id = stripToolCallIdPrefix(toolCall.id, toolCall.name);
+            if (id) {
+              if (seenCallIds.has(id)) {
+                continue;
+              }
+              seenCallIds.add(id);
+            }
             modelParts.push({
               functionCall: {
-                id: toolCall.id,
+                id,
                 name: toolCall.name,
                 args: toolCall.args,
               },
@@ -240,8 +305,12 @@ export function convertSessionToClientHistory(
               for (const part of ensurePartArray(nextMsg.content)) {
                 if (part?.functionResponse) {
                   targetUserMsgId ??= nextMsg.id;
-                  if (part.functionResponse.id) {
-                    recordedResponseIds.add(part.functionResponse.id);
+                  const respId = stripToolCallIdPrefix(
+                    part.functionResponse.id,
+                    part.functionResponse.name,
+                  );
+                  if (respId) {
+                    recordedResponseIds.add(respId);
                   } else {
                     hasUntrackedFunctionResponse = true;
                   }
@@ -251,9 +320,17 @@ export function convertSessionToClientHistory(
           }
 
           const functionResponseParts: Part[] = [];
+          const seenResponseToolCallIds = new Set<string>();
           for (const toolCall of msg.toolCalls) {
-            const isAlreadyRecorded = toolCall.id
-              ? recordedResponseIds.has(toolCall.id)
+            const callId = stripToolCallIdPrefix(toolCall.id, toolCall.name);
+            if (callId) {
+              if (seenResponseToolCallIds.has(callId)) {
+                continue;
+              }
+              seenResponseToolCallIds.add(callId);
+            }
+            const isAlreadyRecorded = callId
+              ? recordedResponseIds.has(callId)
               : hasUntrackedFunctionResponse;
             if (toolCall.result && !isAlreadyRecorded) {
               let responseData: Part;
@@ -261,7 +338,7 @@ export function convertSessionToClientHistory(
               if (typeof toolCall.result === 'string') {
                 responseData = {
                   functionResponse: {
-                    id: toolCall.id,
+                    id: callId,
                     name: toolCall.name,
                     response: {
                       output: toolCall.result,
@@ -269,7 +346,9 @@ export function convertSessionToClientHistory(
                   },
                 };
               } else if (Array.isArray(toolCall.result)) {
-                functionResponseParts.push(...ensurePartArray(toolCall.result));
+                functionResponseParts.push(
+                  ...ensurePartArray(toolCall.result).map(normalizeToolPartIds),
+                );
                 continue;
               } else {
                 responseData = toolCall.result;
@@ -279,7 +358,7 @@ export function convertSessionToClientHistory(
             } else if (!isAlreadyRecorded) {
               functionResponseParts.push({
                 functionResponse: {
-                  id: toolCall.id ?? '',
+                  id: callId ?? '',
                   name: toolCall.name?.trim() || 'generic_tool',
                   response: {
                     output:

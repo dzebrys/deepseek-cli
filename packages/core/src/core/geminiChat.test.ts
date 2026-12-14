@@ -634,6 +634,69 @@ describe('GeminiChat', () => {
       expect(modelTurn.parts![1].functionCall).toBeDefined();
       expect(modelTurn.parts![2].text).toBe('This is the second part.');
     });
+
+    it('should store the same tool call id in model history when context management is disabled', async () => {
+      vi.mocked(mockConfig.isContextManagementEnabled).mockReturnValue(false);
+
+      const toolCallStream = (async function* () {
+        yield {
+          candidates: [
+            {
+              content: {
+                role: 'model',
+                parts: [
+                  {
+                    functionCall: {
+                      id: 'call_00_same',
+                      name: 'run_shell_command',
+                      args: { command: 'echo hi' },
+                    },
+                  },
+                ],
+              },
+              finishReason: 'STOP',
+            },
+          ],
+          functionCalls: [
+            {
+              id: 'call_00_same',
+              name: 'run_shell_command',
+              args: { command: 'echo hi' },
+            },
+          ],
+        } as unknown as GenerateContentResponse;
+      })();
+
+      vi.mocked(mockContentGenerator.generateContentStream).mockResolvedValue(
+        toolCallStream,
+      );
+
+      const stream = await chat.sendMessageStream(
+        { model: 'test-model' },
+        'test message',
+        'prompt-id-legacy-tool-id',
+        new AbortController().signal,
+        LlmRole.MAIN,
+      );
+      for await (const _ of stream) {
+        // Consume the stream to trigger history recording.
+      }
+
+      const history = chat.getHistory();
+      const modelPart = history
+        .flatMap((content) => content.parts ?? [])
+        .find((part) => part.functionCall);
+      expect(modelPart?.functionCall?.id).toBe(
+        'run_shell_command__call_00_same',
+      );
+
+      const stripped = stripToolCallIdPrefixes(history);
+      expect(
+        stripped
+          .flatMap((content) => content.parts ?? [])
+          .filter((part) => part.functionCall),
+      ).toHaveLength(1);
+    });
     it('repro: should not overwrite parallel tool calls when they arrive in separate streaming chunks', async () => {
       vi.mocked(mockConfig.isContextManagementEnabled).mockReturnValue(true);
 
@@ -5016,6 +5079,56 @@ describe('GeminiChat', () => {
       const stripped = stripToolCallIdPrefixes(contents);
       expect(stripped).toHaveLength(1);
       expect(stripped[0].parts).toEqual([{ text: 'valid message' }]);
+    });
+
+    it('should collapse duplicate plain and prefixed tool call and response parts', () => {
+      const contents: Content[] = [
+        {
+          role: 'model',
+          parts: [
+            {
+              functionCall: {
+                id: 'call_00_dup',
+                name: 'run_shell_command',
+                args: { command: 'echo hi' },
+              },
+            },
+            {
+              functionCall: {
+                id: 'run_shell_command__call_00_dup',
+                name: 'run_shell_command',
+                args: { command: 'echo hi' },
+              },
+            },
+          ],
+        },
+        {
+          role: 'user',
+          parts: [
+            {
+              functionResponse: {
+                id: 'run_shell_command__call_00_dup',
+                name: 'run_shell_command',
+                response: { output: 'hi' },
+              },
+            },
+            {
+              functionResponse: {
+                id: 'call_00_dup',
+                name: 'run_shell_command',
+                response: { output: 'hi' },
+              },
+            },
+          ],
+        },
+      ];
+
+      const stripped = stripToolCallIdPrefixes(contents);
+      expect(stripped).toHaveLength(2);
+      expect(stripped[0].parts).toHaveLength(1);
+      expect(stripped[0].parts![0].functionCall!.id).toBe('call_00_dup');
+      expect(stripped[1].parts).toHaveLength(1);
+      expect(stripped[1].parts![0].functionResponse!.id).toBe('call_00_dup');
     });
   });
 

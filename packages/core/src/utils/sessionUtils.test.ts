@@ -705,4 +705,79 @@ describe('convertSessionToClientHistory', () => {
       },
     ]);
   });
+
+  it('should normalize and dedupe duplicate plain and prefixed tool call ids', () => {
+    const messages: ConversationRecord['messages'] = [
+      {
+        id: 'u1',
+        type: 'user',
+        timestamp: '2024-01-01T10:00:00Z',
+        content: 'Run a command',
+      },
+      {
+        id: 'm1',
+        type: 'gemini',
+        timestamp: '2024-01-01T10:00:01Z',
+        content: [
+          {
+            functionCall: {
+              id: 'call_00_dup',
+              name: 'run_shell_command',
+              args: { command: 'echo hi' },
+            },
+          },
+          {
+            functionCall: {
+              id: 'run_shell_command__call_00_dup',
+              name: 'run_shell_command',
+              args: { command: 'echo hi' },
+            },
+          },
+        ],
+      },
+      {
+        id: 'u2',
+        type: 'user',
+        timestamp: '2024-01-01T10:00:02Z',
+        content: [
+          {
+            functionResponse: {
+              id: 'run_shell_command__call_00_dup',
+              name: 'run_shell_command',
+              response: { output: 'hi' },
+            },
+          },
+          {
+            functionResponse: {
+              id: 'call_00_dup',
+              name: 'run_shell_command',
+              response: { output: 'hi' },
+            },
+          },
+        ],
+      },
+    ];
+
+    const history = convertSessionToClientHistory(messages);
+
+    expect(history).toHaveLength(3);
+    expect(history[1].content.parts).toEqual([
+      {
+        functionCall: {
+          id: 'call_00_dup',
+          name: 'run_shell_command',
+          args: { command: 'echo hi' },
+        },
+      },
+    ]);
+    expect(history[2].content.parts).toEqual([
+      {
+        functionResponse: {
+          id: 'call_00_dup',
+          name: 'run_shell_command',
+          response: { output: 'hi' },
+        },
+      },
+    ]);
+  });
 });
