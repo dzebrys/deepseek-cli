@@ -1,6 +1,6 @@
 /**
  * @license
- * Copyright 2025 Google LLC
+ * Copyright 2026 Google LLC
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -773,12 +773,17 @@ Response: ${rawResponseText}`;
     }
   }
 
-  async execute({ abortSignal: signal }: ExecuteOptions): Promise<ToolResult> {
-    const isDeepSeekAuth =
-      this.context.config?.getContentGeneratorConfig?.()?.authType ===
-      AuthType.USE_DEEPSEEK;
+  private isDirectFetchEnabled(): boolean {
+    const config = this.context.config;
+    return (
+      config.getDirectWebFetch() ||
+      config?.getContentGeneratorConfig?.()?.authType ===
+        AuthType.USE_DEEPSEEK
+    );
+  }
 
-    if (this.context.config.getDirectWebFetch() || isDeepSeekAuth) {
+  async execute({ abortSignal: signal }: ExecuteOptions): Promise<ToolResult> {
+    if (this.isDirectFetchEnabled()) {
       return this.executeExperimental(signal);
     }
     const userPrompt = this.params.prompt!;
@@ -927,10 +932,19 @@ export class WebFetchTool extends BaseDeclarativeTool<
     );
   }
 
+  private isDirectFetchEnabled(): boolean {
+    const config = this.context.config;
+    return (
+      config.getDirectWebFetch() ||
+      config?.getContentGeneratorConfig?.()?.authType ===
+        AuthType.USE_DEEPSEEK
+    );
+  }
+
   protected override validateToolParamValues(
     params: WebFetchToolParams,
   ): string | null {
-    if (this.context.config.getDirectWebFetch()) {
+    if (this.isDirectFetchEnabled()) {
       if (!params.url) {
         return "The 'url' parameter is required.";
       }
@@ -976,7 +990,7 @@ export class WebFetchTool extends BaseDeclarativeTool<
 
   override getSchema(modelId?: string) {
     const schema = resolveToolDeclaration(WEB_FETCH_DEFINITION, modelId);
-    if (this.context.config.getDirectWebFetch()) {
+    if (this.isDirectFetchEnabled()) {
       return {
         ...schema,
         description:
