@@ -1097,6 +1097,7 @@ export async function loadCliConfig(
     disableAlwaysAllow:
       settings.security?.disableAlwaysAllow ||
       settings.admin?.secureModeEnabled,
+    disableUntrustedFlagCheck: settings.security?.disableUntrustedFlagCheck,
     showMemoryUsage: settings.ui?.showMemoryUsage || false,
     accessibility: {
       ...settings.ui?.accessibility,

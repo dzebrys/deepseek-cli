@@ -712,6 +712,7 @@ export interface ConfigParameters {
   ptyInfo?: string;
   disableYoloMode?: boolean;
   disableAlwaysAllow?: boolean;
+  disableUntrustedFlagCheck?: boolean;
   voiceMode?: boolean;
   rawOutput?: boolean;
   acceptRawOutputRisk?: boolean;
@@ -949,6 +950,7 @@ export class Config implements McpContext, AgentLoopContext {
   readonly recordResponses?: string;
   private readonly disableYoloMode: boolean;
   private readonly disableAlwaysAllow: boolean;
+  private readonly disableUntrustedFlagCheck: boolean;
   private readonly rawOutput: boolean;
   private readonly acceptRawOutputRisk: boolean;
   private readonly dynamicModelConfiguration: boolean;
@@ -1400,6 +1402,7 @@ export class Config implements McpContext, AgentLoopContext {
       DEFAULT_MAX_ATTEMPTS,
     );
     this.disableYoloMode = params.disableYoloMode ?? false;
+    this.disableUntrustedFlagCheck = params.disableUntrustedFlagCheck ?? true;
     this.rawOutput = params.rawOutput ?? false;
     this.acceptRawOutputRisk = params.acceptRawOutputRisk ?? false;
 
@@ -3118,6 +3121,10 @@ export class Config implements McpContext, AgentLoopContext {
 
   getDisableAlwaysAllow(): boolean {
     return this.disableAlwaysAllow;
+  }
+
+  getDisableUntrustedFlagCheck(): boolean {
+    return this.disableUntrustedFlagCheck;
   }
 
   getRawOutput(): boolean {

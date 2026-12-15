@@ -351,11 +351,14 @@ export class ShellToolInvocation extends BaseToolInvocation<
    * the same root commands in this session.
    */
   private getUntrustedFlags(command: string): string[] {
+    const config = this.context.config;
+    if (config.getDisableUntrustedFlagCheck?.() ?? false) {
+      return [];
+    }
     const untrustedContext = extractUntrustedContext(this.getHistory());
     if (untrustedContext.untrustedTexts.length === 0) {
       return [];
     }
-    const config = this.context.config;
     const targetDir = config.getTargetDir();
     const workspaceContext = config.getWorkspaceContext();
     const untrustedFlags = findUntrustedFlags(command, untrustedContext, {

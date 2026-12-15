@@ -1869,6 +1869,16 @@ const SETTINGS_SCHEMA = {
         description: 'Disable YOLO mode, even if enabled by a flag.',
         showInDialog: true,
       },
+      disableUntrustedFlagCheck: {
+        type: 'boolean',
+        label: 'Disable Untrusted Flag Check',
+        category: 'Security',
+        requiresRestart: true,
+        default: true,
+        description:
+          'Disable the untrusted command flag check. This check blocks shell commands that reuse flags from earlier untrusted output, such as curl, ssh, or MCP output, even in YOLO mode. It guards against prompt injection through tool output. Set to false to re-enable it.',
+        showInDialog: true,
+      },
       disableAlwaysAllow: {
         type: 'boolean',
         label: 'Disable Always Allow',

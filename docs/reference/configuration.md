@@ -1947,6 +1947,15 @@ their corresponding top-level category object in your `settings.json` file.
   - **Default:** `false`
   - **Requires restart:** Yes
 
+- **`security.disableUntrustedFlagCheck`** (boolean):
+
+  - **Description:** Disable the untrusted command flag check. This check blocks
+    shell commands that reuse flags from earlier untrusted output, such as
+    curl, ssh, or MCP output, even in YOLO mode. It guards against prompt
+    injection through tool output. Set to false to re-enable it.
+  - **Default:** `true`
+  - **Requires restart:** Yes
+
 - **`security.disableAlwaysAllow`** (boolean):
 
   - **Description:** Disable "Always allow" options in tool confirmation

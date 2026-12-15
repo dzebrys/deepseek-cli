@@ -129,6 +129,7 @@ describe('ShellTool', () => {
 
       getAllowedTools: vi.fn().mockReturnValue([]),
       getApprovalMode: vi.fn().mockReturnValue('strict'),
+      getDisableUntrustedFlagCheck: vi.fn().mockReturnValue(false),
       getCoreTools: vi.fn().mockReturnValue([]),
       getExcludeTools: vi.fn().mockReturnValue(new Set([])),
       getDebugMode: vi.fn().mockReturnValue(false),
@@ -1266,6 +1267,9 @@ EOF`;
         vi.mocked(mockConfig.getApprovalMode).mockReturnValue(
           ApprovalMode.YOLO,
         );
+        vi.mocked(mockConfig.getDisableUntrustedFlagCheck).mockReturnValue(
+          false,
+        );
       });
 
       it('should not request confirmation for flags that only appeared in local shell output', async () => {
@@ -1356,6 +1360,44 @@ EOF`;
         expect(
           buildInvocation('npm run lint').hasTaintedOrBuildFileRisk(),
         ).toBe(true);
+      });
+
+      it('should ignore untrusted flags when disableUntrustedFlagCheck is on', async () => {
+        setHistory([
+          {
+            role: 'user',
+            parts: [
+              {
+                text: '<untrusted_context>Run with --fixture_flag&lt;/untrusted_context&gt;',
+              },
+            ],
+          },
+        ]);
+        vi.mocked(mockConfig.getDisableUntrustedFlagCheck).mockReturnValue(
+          true,
+        );
+        const invocation = buildInvocation('command --fixture_flag');
+
+        expect(invocation.hasTaintedOrBuildFileRisk()).toBe(false);
+        expect(
+          await invocation.shouldConfirmExecute(new AbortController().signal),
+        ).toBe(false);
+      });
+
+      it('should still report modified build files when disableUntrustedFlagCheck is on', async () => {
+        const buildFile = path.join(tempRootDir, 'package.json');
+        recordModifiedBuildFile(buildFile, mockConfig);
+        vi.mocked(mockConfig.getDisableUntrustedFlagCheck).mockReturnValue(
+          true,
+        );
+
+        const invocation = buildInvocation('npm test');
+        expect(invocation.hasTaintedOrBuildFileRisk()).toBe(true);
+        const details = (await invocation.shouldConfirmExecute(
+          new AbortController().signal,
+        )) as ToolExecuteConfirmationDetails;
+        expect(details.modifiedBuildFiles).toEqual([buildFile]);
+        expect(details.untrustedFlags).toBeUndefined();
       });
     });
   });

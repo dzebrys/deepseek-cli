@@ -2625,6 +2625,29 @@ describe('isYoloModeDisabled', () => {
   });
 });
 
+describe('getDisableUntrustedFlagCheck', () => {
+  const baseParams: ConfigParameters = {
+    sessionId: 'test',
+    targetDir: '.',
+    debugMode: false,
+    model: 'test-model',
+    cwd: '.',
+  };
+
+  it('should default to true so the check is disabled', () => {
+    const config = new Config(baseParams);
+    expect(config.getDisableUntrustedFlagCheck()).toBe(true);
+  });
+
+  it('should return false when explicitly set to false', () => {
+    const config = new Config({
+      ...baseParams,
+      disableUntrustedFlagCheck: false,
+    });
+    expect(config.getDisableUntrustedFlagCheck()).toBe(false);
+  });
+});
+
 describe('BaseLlmClient Lifecycle', () => {
   const MODEL = 'gemini-pro';
   const SANDBOX: SandboxConfig = createMockSandboxConfig({
