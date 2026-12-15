@@ -1375,6 +1375,65 @@ priority = 100
         await fs.rm(tempPolicyDir, { recursive: true, force: true });
       }
     });
+
+    it('should allow plan files under both .deepseek and .gemini plans directories', async () => {
+      const planTomlPath = path.resolve(__dirname, 'policies', 'plan.toml');
+      const fileContent = await fs.readFile(planTomlPath, 'utf-8');
+      const tempPolicyDir = await fs.mkdtemp(
+        path.join(os.tmpdir(), 'plan-path-test-'),
+      );
+      try {
+        await fs.writeFile(
+          path.join(tempPolicyDir, 'plan.toml'),
+          fileContent,
+        );
+        const result = await loadPoliciesFromToml(
+          [tempPolicyDir],
+          () => 1,
+        );
+        expect(result.errors).toHaveLength(0);
+        const engine = new PolicyEngine({
+          rules: result.rules,
+          approvalMode: ApprovalMode.PLAN,
+        });
+
+        const allowedPaths = [
+          '/home/dzebrys/.deepseek/tmp/zuzycie/9d44c46f-3a34-44c1-8933-1022fcc57724/plans/gas-shared-app.md',
+          '/home/u/.deepseek/tmp/abc/plans/plan.md',
+          '/home/u/.gemini/tmp/abc/sess-1/plans/plan.md',
+          '.deepseek/tmp/abc/plans/p.md',
+          '.gemini/tmp/abc/plans/p.md',
+        ];
+        for (const file_path of allowedPaths) {
+          const checkResult = await engine.check(
+            {
+              name: 'write_file',
+              args: { file_path, content: '# plan' },
+            },
+            undefined,
+          );
+          expect(checkResult.decision).toBe(PolicyDecision.ALLOW);
+        }
+
+        const deniedPaths = [
+          '/home/u/project/src/index.ts',
+          '/home/u/.deepseek/tmp/abc/plans/../evil.md',
+          '/home/u/.deepseek/tmp/abc/plans/plan.txt',
+        ];
+        for (const file_path of deniedPaths) {
+          const checkResult = await engine.check(
+            {
+              name: 'write_file',
+              args: { file_path, content: 'x' },
+            },
+            undefined,
+          );
+          expect(checkResult.decision).toBe(PolicyDecision.DENY);
+        }
+      } finally {
+        await fs.rm(tempPolicyDir, { recursive: true, force: true });
+      }
+    });
   });
 
   describe('validateMcpPolicyToolNames', () => {
