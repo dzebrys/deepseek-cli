@@ -44,7 +44,11 @@ import { tokenLimit } from './tokenLimits.js';
 import { ideContextStore } from '../ide/ideContext.js';
 import type { ModelRouterService } from '../routing/modelRouterService.js';
 import { uiTelemetryService } from '../telemetry/uiTelemetry.js';
-import { ChatCompressionService } from '../context/chatCompressionService.js';
+import {
+  ChatCompressionService,
+  COLLAPSE_HISTORY_BYTE_THRESHOLD,
+  RECENT_TURNS_PROTECTED,
+} from '../context/chatCompressionService.js';
 import type { ChatRecordingService } from '../services/chatRecordingService.js';
 import { createAvailabilityServiceMock } from '../availability/testUtils.js';
 import type { ModelAvailabilityService } from '../availability/modelAvailabilityService.js';
@@ -411,6 +415,89 @@ describe('Gemini Client (client.ts)', () => {
   });
 
   describe('resumeChat', () => {
+    it('keeps the resumed session artifacts when the startup chat shared its id', async () => {
+      const history: Content[] = [
+        { role: 'user', parts: [{ text: 'continue please' }] },
+      ];
+      const resumedSessionData = {
+        conversation: { sessionId: 'resumed-session-id', messages: [] },
+        filePath: '/tmp/resumed.jsonl',
+      };
+
+      const previousRecorder = {
+        getConversationFilePath: vi.fn().mockReturnValue('/tmp/startup.jsonl'),
+        getSessionId: vi.fn().mockReturnValue('resumed-session-id'),
+        deleteCurrentSessionIfNotResumableAsync: vi.fn(),
+        deleteAbandonedConversationFileAsync: vi.fn(),
+      };
+      client['chat'] = {
+        getChatRecordingService: vi.fn().mockReturnValue(previousRecorder),
+      } as unknown as GeminiChat;
+      vi.spyOn(
+        client as unknown as { startChat: () => Promise<unknown> },
+        'startChat',
+      ).mockResolvedValue({
+        getLastPromptTokenCount: vi.fn().mockReturnValue(0),
+      });
+
+      await client.resumeChat(
+        history,
+        resumedSessionData as unknown as Parameters<
+          GeminiClient['resumeChat']
+        >[1],
+      );
+
+      // The startup chat runs under the resumed session's id, so its
+      // session-keyed artifacts belong to the resumed session: only the
+      // abandoned startup conversation file may be removed.
+      expect(
+        previousRecorder.deleteAbandonedConversationFileAsync,
+      ).toHaveBeenCalledTimes(1);
+      expect(
+        previousRecorder.deleteCurrentSessionIfNotResumableAsync,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('fully cleans up a startup session with a different id', async () => {
+      const history: Content[] = [
+        { role: 'user', parts: [{ text: 'continue please' }] },
+      ];
+      const resumedSessionData = {
+        conversation: { sessionId: 'resumed-session-id', messages: [] },
+        filePath: '/tmp/resumed.jsonl',
+      };
+
+      const previousRecorder = {
+        getConversationFilePath: vi.fn().mockReturnValue('/tmp/startup.jsonl'),
+        getSessionId: vi.fn().mockReturnValue('startup-session-id'),
+        deleteCurrentSessionIfNotResumableAsync: vi.fn(),
+        deleteAbandonedConversationFileAsync: vi.fn(),
+      };
+      client['chat'] = {
+        getChatRecordingService: vi.fn().mockReturnValue(previousRecorder),
+      } as unknown as GeminiChat;
+      vi.spyOn(
+        client as unknown as { startChat: () => Promise<unknown> },
+        'startChat',
+      ).mockResolvedValue({
+        getLastPromptTokenCount: vi.fn().mockReturnValue(0),
+      });
+
+      await client.resumeChat(
+        history,
+        resumedSessionData as unknown as Parameters<
+          GeminiClient['resumeChat']
+        >[1],
+      );
+
+      expect(
+        previousRecorder.deleteCurrentSessionIfNotResumableAsync,
+      ).toHaveBeenCalledTimes(1);
+      expect(
+        previousRecorder.deleteAbandonedConversationFileAsync,
+      ).not.toHaveBeenCalled();
+    });
+
     it('should update telemetry token count when a chat is resumed', async () => {
       const history: Content[] = [
         { role: 'user', parts: [{ text: 'resumed message' }] },
@@ -487,6 +574,82 @@ describe('Gemini Client (client.ts)', () => {
       expect(history[1]).toEqual(extraHistory[0]);
       expect(history[2]).toEqual(extraHistory[1]);
     });
+  });
+
+  describe('tryMaskToolOutputs', () => {
+    it.each([
+      { maskedCount: 0, oldBytes: 4096, rewrites: false },
+      { maskedCount: 1, oldBytes: 4096, rewrites: true },
+      { maskedCount: 0, oldBytes: 128 * 1024 + 4096, rewrites: true },
+    ])(
+      'issue #30537 batches with $maskedCount masked and $oldBytes older bytes',
+      async ({ maskedCount, oldBytes, rewrites }) => {
+        const oldTurn: Content = {
+          role: 'user',
+          parts: [
+            {
+              functionResponse: {
+                name: 'shell',
+                response: { output: 'a'.repeat(oldBytes) },
+              },
+            },
+          ],
+        };
+        const history: Content[] = [
+          oldTurn,
+          ...Array.from({ length: RECENT_TURNS_PROTECTED }, () => ({
+            role: 'user',
+            parts: [
+              {
+                functionResponse: {
+                  name: 'shell',
+                  response: { output: 'recent' },
+                },
+              },
+            ],
+          })),
+          {
+            role: 'model',
+            parts: [{ text: 'p'.repeat(COLLAPSE_HISTORY_BYTE_THRESHOLD) }],
+          },
+        ];
+        const newHistory =
+          maskedCount > 0
+            ? [
+                ...history.slice(0, -1),
+                {
+                  role: 'model',
+                  parts: [
+                    { text: 'm'.repeat(COLLAPSE_HISTORY_BYTE_THRESHOLD) },
+                  ],
+                },
+              ]
+            : history;
+        vi.spyOn(client['toolOutputMaskingService'], 'mask').mockResolvedValue({
+          maskedCount,
+          tokensSaved: 0,
+          newHistory,
+        });
+        const setHistory = vi
+          .spyOn(client.getChat(), 'setHistory')
+          .mockImplementation(() => {});
+
+        await client['tryMaskToolOutputs'](history);
+
+        expect(setHistory).toHaveBeenCalledTimes(rewrites ? 1 : 0);
+        if (rewrites) {
+          const first = setHistory.mock.calls[0][0][0];
+          const turn = 'content' in first ? first.content : first;
+          expect(
+            turn.parts?.[0]?.functionResponse?.response?.['output'],
+          ).toContain('Tool output collapsed');
+          const last = setHistory.mock.calls[0][0].at(-1)!;
+          expect('content' in last ? last.content : last).toBe(
+            newHistory.at(-1),
+          );
+        }
+      },
+    );
   });
 
   describe('tryCompressChat', () => {
@@ -700,6 +863,67 @@ describe('Gemini Client (client.ts)', () => {
         (client as unknown as { hasFailedCompressionAttempt: boolean })
           .hasFailedCompressionAttempt,
       ).toBe(true);
+    });
+
+    it('should latch hasFailedCompressionAttempt after consecutive low-yield auto-compressions (#30561)', async () => {
+      vi.mocked(mockConfig.getCompressionThreshold).mockResolvedValue(0.15);
+      vi.mocked(tokenLimit).mockReturnValue(1_000_000);
+      const { client, mockOriginalChat } = setup({
+        originalTokenCount: 160_000,
+        newTokenCount: 130_000,
+        compressionStatus: CompressionStatus.COMPRESSED,
+      });
+      vi.spyOn(client, 'startChat').mockImplementation(async () => {
+        (
+          client as unknown as { hasFailedCompressionAttempt: boolean }
+        ).hasFailedCompressionAttempt = false;
+        return mockOriginalChat as unknown as GeminiChat;
+      });
+
+      await client.tryCompressChat('prompt-low-yield-1', false);
+      expect(
+        (client as unknown as { hasFailedCompressionAttempt: boolean })
+          .hasFailedCompressionAttempt,
+      ).toBe(false);
+
+      await client.tryCompressChat('prompt-low-yield-2', false);
+      expect(
+        (client as unknown as { hasFailedCompressionAttempt: boolean })
+          .hasFailedCompressionAttempt,
+      ).toBe(false);
+
+      await client.tryCompressChat('prompt-low-yield-3', false);
+      expect(
+        (client as unknown as { hasFailedCompressionAttempt: boolean })
+          .hasFailedCompressionAttempt,
+      ).toBe(true);
+    });
+
+    it('should reset consecutive low-yield compression counter on resumeChat', async () => {
+      vi.mocked(mockConfig.getCompressionThreshold).mockResolvedValue(0.15);
+      vi.mocked(tokenLimit).mockReturnValue(1_000_000);
+      const { client, mockOriginalChat } = setup({
+        originalTokenCount: 160_000,
+        newTokenCount: 130_000,
+        compressionStatus: CompressionStatus.COMPRESSED,
+      });
+      vi.spyOn(client, 'startChat').mockImplementation(async () => {
+        (
+          client as unknown as { hasFailedCompressionAttempt: boolean }
+        ).hasFailedCompressionAttempt = false;
+        return mockOriginalChat as unknown as GeminiChat;
+      });
+
+      await client.tryCompressChat('session-a-1', false);
+      await client.tryCompressChat('session-a-2', false);
+
+      await client.resumeChat([]);
+
+      await client.tryCompressChat('session-b-1', false);
+      expect(
+        (client as unknown as { hasFailedCompressionAttempt: boolean })
+          .hasFailedCompressionAttempt,
+      ).toBe(false);
     });
 
     it('should not trigger summarization if token count is below threshold', async () => {

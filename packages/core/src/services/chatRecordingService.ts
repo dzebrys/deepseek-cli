@@ -700,6 +700,7 @@ export class ChatRecordingService {
   private fullConversationCache: WeakRef<ConversationRecord> | null = null;
   private isCacheDirty = true;
   private ensuredConversationDir: string | null = null;
+  private needsLeadingNewlineCheck = false;
 
   constructor(context: AgentLoopContext) {
     this.context = context;
@@ -729,6 +730,7 @@ export class ChatRecordingService {
     kind?: 'main' | 'subagent',
   ): Promise<void> {
     try {
+      this.needsLeadingNewlineCheck = false;
       this.kind = kind;
       if (resumedSessionData) {
         this.conversationFile = resumedSessionData.filePath;
@@ -739,6 +741,7 @@ export class ChatRecordingService {
           this.conversationFile,
         );
         if (loadedRecord) {
+          this.needsLeadingNewlineCheck = true;
           this.cachedConversation = {
             ...loadedRecord,
             messages: loadedRecord.messages ?? [],
@@ -794,6 +797,11 @@ export class ChatRecordingService {
       } else {
         // Create new session
         this.sessionId = this.context.promptId;
+        if (this.kind === 'subagent') {
+          // Subagents must not share the parent session ID, otherwise their
+          // session files collide under chats/ and break resumption.
+          this.sessionId = randomUUID();
+        }
         let chatsDir = path.join(
           this.context.config.storage.getProjectTempDir(),
           'chats',
@@ -851,6 +859,7 @@ export class ChatRecordingService {
         let fileAlreadyExisted = false;
         if (fs.existsSync(this.conversationFile)) {
           fileAlreadyExisted = true;
+          this.needsLeadingNewlineCheck = true;
           const loadedRecord = await loadConversationRecord(
             this.conversationFile,
           );
@@ -956,12 +965,38 @@ export class ChatRecordingService {
     }
   }
 
+  private getLeadingNewlinePrefix(filePath: string): string {
+    let fd: number | undefined;
+    try {
+      fd = fs.openSync(filePath, 'r');
+      const { size } = fs.fstatSync(fd);
+      if (size === 0) {
+        return '';
+      }
+      const lastByte = Buffer.allocUnsafe(1);
+      const bytesRead = fs.readSync(fd, lastByte, 0, 1, size - 1);
+      return bytesRead === 1 && lastByte[0] !== 0x0a ? '\n' : '';
+    } catch (error) {
+      if (isNodeError(error) && error.code === 'ENOENT') {
+        return '';
+      }
+      throw error;
+    } finally {
+      if (fd !== undefined) {
+        fs.closeSync(fd);
+      }
+    }
+  }
+
   private appendRecord(record: unknown): void {
     if (!this.conversationFile) return;
     this.isCacheDirty = true;
     this.fullConversationCache = null;
     try {
-      const line = JSON.stringify(record) + '\n';
+      const prefix = this.needsLeadingNewlineCheck
+        ? this.getLeadingNewlinePrefix(this.conversationFile)
+        : '';
+      const line = prefix + JSON.stringify(record) + '\n';
       const dir = path.dirname(this.conversationFile);
       if (this.ensuredConversationDir !== dir) {
         fs.mkdirSync(dir, { recursive: true });
@@ -978,6 +1013,7 @@ export class ChatRecordingService {
           throw writeError;
         }
       }
+      this.needsLeadingNewlineCheck = false;
     } catch (error) {
       if (isNodeError(error) && error.code === 'ENOSPC') {
         this.conversationFile = null;
@@ -1038,6 +1074,7 @@ export class ChatRecordingService {
       try {
         fs.writeFileSync(tempFile, content);
         fs.renameSync(tempFile, this.conversationFile);
+        this.needsLeadingNewlineCheck = false;
       } catch (error) {
         // The rename did not complete, so the temp file would be left behind.
         try {
@@ -1362,6 +1399,10 @@ export class ChatRecordingService {
     return this.conversationFile;
   }
 
+  getSessionId(): string {
+    return this.sessionId;
+  }
+
   /**
    * Deletes a session file by sessionId, filename, or basename.
    * Derives an 8-character shortId to find and delete all associated files
@@ -1405,6 +1446,40 @@ export class ChatRecordingService {
    * session with a real user prompt, model response, or tool activity.
    */
   async deleteCurrentSessionIfNotResumableAsync(): Promise<void> {
+    if (!(await this.isCurrentConversationAbandonedAsync())) {
+      return;
+    }
+    await this.deleteCurrentSessionAsync();
+  }
+
+  /**
+   * Deletes the current conversation file when it holds no resumable content,
+   * leaving the session-id-keyed artifacts (logs, tool outputs, the
+   * per-session temp directory) alone.
+   *
+   * Use this instead of {@link deleteCurrentSessionIfNotResumableAsync} when
+   * another live session — the one being resumed — shares this recorder's
+   * session id: those artifacts belong to that session, not to the abandoned
+   * startup chat this recorder was created for.
+   */
+  async deleteAbandonedConversationFileAsync(): Promise<void> {
+    if (!(await this.isCurrentConversationAbandonedAsync())) {
+      return;
+    }
+    if (!this.conversationFile) {
+      return;
+    }
+    await fs.promises.unlink(this.conversationFile).catch(() => {
+      // File may not exist; ignore.
+    });
+  }
+
+  /**
+   * Returns whether the current conversation is an abandoned startup-only
+   * session: not resumed, never carrying a real user prompt, model response
+   * or tool activity, in memory or on disk.
+   */
+  private async isCurrentConversationAbandonedAsync(): Promise<boolean> {
     if (this.initializationPromise) {
       try {
         await this.initializationPromise;
@@ -1414,11 +1489,11 @@ export class ChatRecordingService {
     }
 
     if (this.isResumedSession) {
-      return;
+      return false;
     }
 
     if (!this.conversationFile) {
-      return;
+      return false;
     }
 
     if (
@@ -1428,7 +1503,7 @@ export class ChatRecordingService {
         )) ||
       Array.from(this.messageMetaMap.values()).some((m) => m.isResumable)
     ) {
-      return;
+      return false;
     }
 
     // Check file content on disk in case in-memory cache was uninitialized or incomplete
@@ -1440,14 +1515,14 @@ export class ChatRecordingService {
           (fileRecord.hasResumableContent ||
             hasResumableConversationContent(fileRecord.messages ?? []))
         ) {
-          return;
+          return false;
         }
       } catch {
         // Ignore read errors and proceed
       }
     }
 
-    await this.deleteCurrentSessionAsync();
+    return true;
   }
 
   /**

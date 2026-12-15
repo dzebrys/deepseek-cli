@@ -383,6 +383,53 @@ describe('ShellTool', () => {
       expect(fs.existsSync(extractedTmpFile)).toBe(false);
     });
 
+    it('should keep login-shell semantics when executing a bash -lc wrapper', async () => {
+      const invocation = shellTool.build({
+        command: "bash -lc 'shopt -q login_shell && echo login'",
+      });
+      const promise = invocation.execute({ abortSignal: mockAbortSignal });
+      resolveShellExecution();
+      await promise;
+
+      const executed = mockShellExecutionService.mock.calls[0][0] as string;
+      // The wrapper must reach the shell intact so profile files are read;
+      // executing only the unwrapped payload would run it in the tool's
+      // own non-login shell.
+      expect(executed).toContain(
+        "bash -lc 'shopt -q login_shell && echo login'",
+      );
+    });
+
+    it('should keep login-shell semantics for bash -l -c and --login wrappers', async () => {
+      for (const command of [
+        "bash -l -c 'echo login'",
+        "bash --login -c 'echo login'",
+        "bash -cl 'echo login'",
+      ]) {
+        mockShellExecutionService.mockClear();
+        const invocation = shellTool.build({ command });
+        const promise = invocation.execute({ abortSignal: mockAbortSignal });
+        resolveShellExecution();
+        await promise;
+
+        const executed = mockShellExecutionService.mock.calls[0][0] as string;
+        expect(executed).toContain(command);
+      }
+    });
+
+    it('should still unwrap a non-login bash -c wrapper when executing', async () => {
+      const invocation = shellTool.build({
+        command: "bash -c 'echo plain'",
+      });
+      const promise = invocation.execute({ abortSignal: mockAbortSignal });
+      resolveShellExecution();
+      await promise;
+
+      const executed = mockShellExecutionService.mock.calls[0][0] as string;
+      expect(executed).toContain('echo plain');
+      expect(executed).not.toContain("bash -c 'echo plain'");
+    });
+
     it('should skip and log unrecognized non-numeric lines in background PID output', async () => {
       const debugErrorSpy = vi.spyOn(debugLogger, 'error');
       const invocation = shellTool.build({ command: 'my-command &' });
@@ -1809,6 +1856,37 @@ EOF`;
       expect(details.additionalPermissions.fileSystem.read).toContain(user1Dir);
       expect(details.additionalPermissions.fileSystem.read).toContain(user2Dir);
       expect(details.additionalPermissions.fileSystem.read).toContain(user3Dir);
+    });
+
+    it('should NOT parse denials when the command is moved to the background', async () => {
+      const sandboxManager = {
+        parseDenials: vi.fn().mockReturnValue({ network: true }),
+        prepareCommand: vi.fn(),
+        isKnownSafeCommand: vi.fn(),
+        isDangerousCommand: vi.fn(),
+      } as unknown as SandboxManager;
+      mockSandboxManager = sandboxManager;
+
+      const invocation = shellTool.build({ command: 'npm run dev' });
+      const promise = invocation.execute({ abortSignal: mockAbortSignal });
+
+      resolveExecutionPromise({
+        exitCode: null,
+        output: 'Error: connect ECONNREFUSED 127.0.0.1:5432',
+        executionMethod: 'child_process',
+        signal: null,
+        error: null,
+        aborted: false,
+        pid: 12345,
+        rawOutput: Buffer.from(''),
+        backgrounded: true,
+      });
+
+      const result = await promise;
+
+      expect(sandboxManager.parseDenials).not.toHaveBeenCalled();
+      expect(result.error).toBeUndefined();
+      expect(result.llmContent).toContain('Command moved to background');
     });
 
     it('should proactively suggest expansion for npm install in confirmation', async () => {

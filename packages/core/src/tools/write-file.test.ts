@@ -29,6 +29,7 @@ import {
 import type { Config } from '../config/config.js';
 import { ApprovalMode } from '../policy/types.js';
 import type { ToolRegistry } from './tool-registry.js';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { isSubpath, resolveToRealPath } from '../utils/paths.js';
 import fs from 'node:fs';
@@ -342,6 +343,23 @@ describe('WriteFileTool', () => {
   });
 
   describe('getCorrectedFileContent', () => {
+    it.skipIf(process.platform === 'win32')(
+      'should return an error for a FIFO without blocking',
+      async () => {
+        const fifoPath = path.join(rootDir, 'pipe');
+        execFileSync('mkfifo', [fifoPath]);
+
+        const result = await getCorrectedFileContent(
+          mockConfig,
+          fifoPath,
+          'x\n',
+          new AbortController().signal,
+        );
+
+        expect(result.error?.message).toContain('Path is not a regular file');
+      },
+    );
+
     it('should call ensureCorrectFileContent for a new file', async () => {
       const filePath = path.join(rootDir, 'new_corrected_file.txt');
       const proposedContent = 'Proposed new content.';
@@ -1448,5 +1466,33 @@ describe('WriteFileTool', () => {
         ),
       ).toBe(false);
     });
+  });
+  it('preserves CRLF line endings in returnDisplay.newContent and display.result.afterText for rewind compatibility', async () => {
+    const filePath = path.join(rootDir, 'crlf_notes.txt');
+    const originalCRLF = 'line1\r\nline2\r\nline3\r\n';
+    fs.writeFileSync(filePath, originalCRLF, 'utf8');
+
+    const proposedLF = 'line1\nCHANGED\nline3\n';
+    const expectedCRLF = 'line1\r\nCHANGED\r\nline3\r\n';
+
+    mockEnsureCorrectFileContent.mockResolvedValue(proposedLF);
+
+    const params = { file_path: filePath, content: proposedLF };
+    const invocation = tool.build(params);
+    const result = await invocation.execute({
+      abortSignal: new AbortController().signal,
+    });
+
+    expect(result.error).toBeUndefined();
+    expect(fs.readFileSync(filePath, 'utf8')).toBe(expectedCRLF);
+    const display = result.returnDisplay as FileDiff;
+    expect(display.newContent).toBe(expectedCRLF);
+    expect(result.display?.result).toEqual(
+      expect.objectContaining({
+        type: 'diff',
+        beforeText: originalCRLF,
+        afterText: expectedCRLF,
+      }),
+    );
   });
 });

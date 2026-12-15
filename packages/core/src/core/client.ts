@@ -48,7 +48,9 @@ import {
   ChatCompressionService,
   calculateHistoryByteSize,
   COLLAPSE_HISTORY_BYTE_THRESHOLD,
+  COLLAPSE_MIN_RECLAIMABLE_BYTES,
   collapseOlderFunctionResponses,
+  DEFAULT_COMPRESSION_TOKEN_THRESHOLD,
 } from '../context/chatCompressionService.js';
 import { AgentHistoryProvider } from '../context/agentHistoryProvider.js';
 import type { ContextManager } from '../context/contextManager.js';
@@ -84,6 +86,9 @@ import { promptIdContext } from '../utils/promptIdContext.js';
 import { initializeContextManager } from '../context/initializer.js';
 
 const MAX_TURNS = 100;
+
+const MAX_CONSECUTIVE_NON_CONVERGENT_COMPRESSIONS = 3;
+const COMPRESSION_CONVERGENCE_TARGET_RATIO = 0.8;
 
 type TurnStreamOutcome = 'continue' | 'skip_next_speaker' | 'abort';
 
@@ -158,6 +163,18 @@ export class GeminiClient {
    * being forced and did it fail?
    */
   private hasFailedCompressionAttempt = false;
+
+  /**
+   * Prevents compression from firing more than once per user turn.
+   * Resets when a new user message is processed.
+   */
+  private hasCompressedThisTurn = false;
+
+  /**
+   * Counts consecutive automatic compressions that succeeded but left context
+   * too close to the trigger threshold to converge.
+   */
+  private consecutiveNonConvergentCompressions = 0;
 
   constructor(private readonly context: AgentLoopContext) {
     this.loopDetector = new LoopDetectionService(this.config);
@@ -386,6 +403,7 @@ export class GeminiClient {
   }
 
   async resetChat(): Promise<void> {
+    this.consecutiveNonConvergentCompressions = 0;
     this.chat = await this.startChat();
     this.updateTelemetryTokenCount();
     // Reset JIT context loaded paths so subdirectory context can be
@@ -406,6 +424,7 @@ export class GeminiClient {
     history: ReadonlyArray<Content | HistoryTurn>,
     resumedSessionData?: ResumedSessionData,
   ): Promise<void> {
+    this.consecutiveNonConvergentCompressions = 0;
     if (resumedSessionData?.filePath) {
       const previousRecordingService = this.chat?.getChatRecordingService?.();
       if (
@@ -414,7 +433,22 @@ export class GeminiClient {
           resumedSessionData.filePath
       ) {
         try {
-          await previousRecordingService.deleteCurrentSessionIfNotResumableAsync?.();
+          // resolveSessionId adopts the resumed session's id before the
+          // startup chat is created, so the startup recorder usually shares
+          // that id. Its session-id-keyed artifacts — logs, tool outputs,
+          // the per-session temp directory — belong to the resumed session,
+          // so only the abandoned startup conversation file may go then
+          // (#30828). A genuinely separate startup session is cleaned up
+          // whole, as before.
+          const startupSessionId = previousRecordingService.getSessionId?.();
+          if (
+            startupSessionId &&
+            startupSessionId !== resumedSessionData.conversation.sessionId
+          ) {
+            await previousRecordingService.deleteCurrentSessionIfNotResumableAsync?.();
+          } else {
+            await previousRecordingService.deleteAbandonedConversationFileAsync?.();
+          }
         } catch {
           // Best-effort cleanup of abandoned startup-only session file
         }
@@ -463,6 +497,7 @@ export class GeminiClient {
   ): Promise<GeminiChat> {
     this.forceFullIdeContext = true;
     this.hasFailedCompressionAttempt = false;
+    this.hasCompressedThisTurn = false;
     this.lastUsedModelId = undefined;
 
     const toolRegistry = this.context.toolRegistry;
@@ -772,10 +807,28 @@ export class GeminiClient {
         }
       }
     } else {
-      const compressed = await this.tryCompressChat(prompt_id, false, signal);
+      // Guard: only compress once per user turn to prevent endless loop.
+      // See: https://github.com/google-gemini/gemini-cli/issues/23907
+      if (this.hasCompressedThisTurn) {
+        debugLogger.debug(
+          '[compression] Skipping auto-compression: already compressed this turn.',
+        );
+      }
+      const compressed = this.hasCompressedThisTurn
+        ? {
+            compressionStatus: CompressionStatus.NOOP,
+            originalTokenCount: 0,
+            newTokenCount: 0,
+          }
+        : await this.tryCompressChat(prompt_id, false, signal);
 
       if (compressed.compressionStatus === CompressionStatus.COMPRESSED) {
+        this.hasCompressedThisTurn = true;
         yield { type: GeminiEventType.ChatCompressed, value: compressed };
+      } else if (
+        compressed.compressionStatus === CompressionStatus.CONTENT_TRUNCATED
+      ) {
+        this.hasCompressedThisTurn = true;
       }
     }
 
@@ -1388,6 +1441,9 @@ export class GeminiClient {
       this.hasFailedCompressionAttempt =
         this.hasFailedCompressionAttempt || !force;
     } else if (info.compressionStatus === CompressionStatus.COMPRESSED) {
+      // A successful summarization clears the failure flag, so later turns can
+      // try summarization again instead of falling back to truncation forever.
+      this.hasFailedCompressionAttempt = false;
       if (newHistory) {
         // capture current session data before resetting using non-blocking async I/O
         const currentRecordingService =
@@ -1406,10 +1462,34 @@ export class GeminiClient {
         this.chat = await this.startChat(newHistory, resumedData);
         this.updateTelemetryTokenCount();
         this.forceFullIdeContext = true;
+
+        if (force) {
+          this.consecutiveNonConvergentCompressions = 0;
+        } else {
+          const threshold =
+            (await this.config.getCompressionThreshold()) ??
+            DEFAULT_COMPRESSION_TOKEN_THRESHOLD;
+          const triggerLimit = threshold * tokenLimit(model);
+          if (
+            triggerLimit > 0 &&
+            info.newTokenCount >
+              triggerLimit * COMPRESSION_CONVERGENCE_TARGET_RATIO
+          ) {
+            this.consecutiveNonConvergentCompressions++;
+            if (
+              this.consecutiveNonConvergentCompressions >=
+              MAX_CONSECUTIVE_NON_CONVERGENT_COMPRESSIONS
+            ) {
+              debugLogger.warn(
+                `Auto-compression failed to converge after ${this.consecutiveNonConvergentCompressions} consecutive low-yield attempts (${info.newTokenCount} / ${Math.round(triggerLimit)} trigger tokens); pausing automatic summarization.`,
+              );
+              this.hasFailedCompressionAttempt = true;
+            }
+          } else {
+            this.consecutiveNonConvergentCompressions = 0;
+          }
+        }
       }
-      // A successful summarization clears the failure flag, so later turns can
-      // try summarization again instead of falling back to truncation forever.
-      this.hasFailedCompressionAttempt = false;
     } else if (info.compressionStatus === CompressionStatus.CONTENT_TRUNCATED) {
       if (newHistory) {
         // We truncated content to save space, but summarization is still "failed".
@@ -1454,7 +1534,10 @@ export class GeminiClient {
       calculateHistoryByteSize(updatedHistory) >=
       COLLAPSE_HISTORY_BYTE_THRESHOLD
     ) {
-      const collapsedHistory = collapseOlderFunctionResponses(updatedHistory);
+      const collapsedHistory = collapseOlderFunctionResponses(updatedHistory, {
+        minReclaimableBytes:
+          result.maskedCount > 0 ? 0 : COLLAPSE_MIN_RECLAIMABLE_BYTES,
+      });
       if (collapsedHistory !== updatedHistory) {
         updatedHistory = collapsedHistory;
       }
